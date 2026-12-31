@@ -1,0 +1,37 @@
+[package]
+name = "charonos-prototype"
+version = "0.0.1"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+repository = "https://github.com/Baek121088/CHARONOS2"
+
+[dependencies]
+eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts", "glow"] }
+ab_glyph = "0.2"
+gif = "=0.14.2"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+cpal = "=0.17.3"
+craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "cdc0c31a0585ae0f2d9fe5b9409499134720c44f", features = ["pcm-encode", "flac-encode", "mp3-encode", "aac-encode"] }
+craft-video = { git = "https://github.com/storytold/craft-libs", rev = "cdc0c31a0585ae0f2d9fe5b9409499134720c44f", features = ["hevc-encode", "av1-encode", "prores", "dnx"] }
+memmap2 = "0.9"
+rfd = { version = "=0.15.4", default-features = false }
+rayon = "1"
+resvg = { version = "=0.50.0", default-features = false }
+symphonia = { version = "=0.6.1", default-features = false, features = ["aac", "aiff", "caf", "flac", "mp1", "mp2", "mp3", "ogg", "pcm", "vorbis", "all-meta"] }
+sha2 = "0.10"
+flate2 = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+filmcraft-codecs = { git = "https://github.com/storytold/filmcraft", rev = "d38888bbac7c28559a08272ecd4b76c45450f92f" }
+filmcraft-color = { git = "https://github.com/storytold/filmcraft", rev = "d38888bbac7c28559a08272ecd4b76c45450f92f" }
+filmcraft-export = { git = "https://github.com/storytold/filmcraft", rev = "d38888bbac7c28559a08272ecd4b76c45450f92f" }
+filmcraft-frame = { git = "https://github.com/storytold/filmcraft", rev = "d38888bbac7c28559a08272ecd4b76c45450f92f" }
+filmcraft-isobmff = { git = "https://github.com/storytold/filmcraft", rev = "d38888bbac7c28559a08272ecd4b76c45450f92f" }
+filmcraft-media = { git = "https://github.com/storytold/filmcraft", rev = "d38888bbac7c28559a08272ecd4b76c45450f92f" }
+filmcraft-time = { git = "https://github.com/storytold/filmcraft", rev = "d38888bbac7c28559a08272ecd4b76c45450f92f" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell"] }
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+filmcraft-platform = { git = "https://github.com/storytold/filmcraft", rev = "d38888bbac7c28559a08272ecd4b76c45450f92f" }

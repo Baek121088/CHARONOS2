@@ -1,0 +1,7 @@
+/target/
+/dist/
+/.skills/
+*.exe
+*.zip
+*.old
+*.new

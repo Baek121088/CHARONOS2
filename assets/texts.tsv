@@ -1,0 +1,597 @@
+원본	Original	元のまま	原始
+이전 프레임 겹쳐 보기	Overlay previous frame	前のフレームを重ねる	叠加上一帧
+연속 프레임 차이	Frame difference	フレーム間の差分	帧间差异
+에지 표시	Show edges	エッジ表示	显示边缘
+연필	Pencil	鉛筆	铅笔
+펜	Pen	ペン	钢笔
+형광펜	Highlighter	蛍光ペン	荧光笔
+선택	Select	選択	选择
+지우개	Eraser	消しゴム	橡皮擦
+텍스트	Text	テキスト	文本
+화살표	Arrow	矢印	箭头
+직선	Line	直線	直线
+사각형	Rectangle	四角形	矩形
+원	Circle	円	圆形
+맨 위에 고정 설정을 저장하지 못했습니다: {}	Couldn't save the always-on-top setting: {}	最前面表示の設定を保存できませんでした: {}	无法保存置顶设置：{}
+전체화면  ·  Esc를 누르면 돌아갑니다	Full screen  ·  Press Esc to go back	全画面  ·  Esc で戻ります	全屏  ·  按 Esc 返回
+새 프로젝트	New project	新規プロジェクト	新建项目
+홈	Home	ホーム	主页
+미디어 불러오는 중 · 프레임 분석 중	Loading media · Analyzing frames	メディアを読み込み中 · フレームを解析中	正在加载媒体 · 正在分析帧
+동영상 없음	No video	動画なし	没有视频
+미디어 {}개 · 오디오	{} media · Audio	メディア {} 件 · オーディオ	{} 个媒体 · 音频
+미디어 {}개 · {}프레임 · {} fps{}	{} media · {} frames · {} fps{}	メディア {} 件 · {} フレーム · {} fps{}	{} 个媒体 · {} 帧 · {} fps{}
+로컬 재생	Local playback	ローカル再生	本地播放
+새 버전을 시작할 수 없습니다: {}	Couldn't start the new version: {}	新しいバージョンを起動できません: {}	无法启动新版本：{}
+내보낼 동영상을 먼저 불러오세요	Add a video to export first	書き出す動画を先に読み込んでください	请先导入要导出的视频
+미디어	Media	メディア	媒体
+목록 보기	List view	リスト表示	列表视图
+그리드 보기	Grid view	グリッド表示	网格视图
+파일 추가	Add files	ファイルを追加	添加文件
+폴더 만들기	New folder	フォルダーを作成	新建文件夹
+미디어 루트로	Back to all media	メディアの先頭へ	返回媒体根目录
+재생 대상으로 선택	Show in player	再生する動画に選ぶ	设为播放对象
+파일 경로 복사	Copy file path	ファイルのパスをコピー	复制文件路径
+폴더로 이동	Move to folder	フォルダーへ移動	移动到文件夹
+미디어 루트	All media	メディアの先頭	媒体根目录
+빈 폴더	Empty folder	空のフォルダー	空文件夹
+이름 바꾸기	Rename	名前を変更	重命名
+폴더 삭제	Delete folder	フォルダーを削除	删除文件夹
+만들기	Create	作成	创建
+폴더 이름 바꾸기	Rename folder	フォルダー名を変更	重命名文件夹
+확인	OK	OK	确定
+폴더 이름	Folder name	フォルダー名	文件夹名称
+취소	Cancel	キャンセル	取消
+주석	Markup	注釈	批注
+올가미 선택	Lasso select	投げ縄選択	套索选择
+ · 우클릭으로 설정	 · Right-click for options	 · 右クリックで設定	 · 右键设置
+주석 색상	Markup color	注釈の色	批注颜色
+단일 보기	Single view	1 画面表示	单画面
+두 영상 비교	Compare two videos	2 つの動画を比較	对比两个视频
+4분할 보기	Four-way view	4 分割表示	四分屏
+캔버스 모드 (F: 전체 맞춤)	Canvas mode (F: fit all)	キャンバスモード (F: 全体表示)	画布模式（F：全部适应）
+{} · 우클릭으로 설정	{} · Right-click for options	{} · 右クリックで設定	{} · 右键设置
+어니언 스케치	Onion skin	オニオンスキン	洋葱皮
+Shift를 누르면 선택에 더하거나 뺍니다	Hold Shift to add to or remove from the selection	Shift を押すと選択に追加、または解除します	按住 Shift 可增减所选内容
+크기	Size	サイズ	大小
+획	Stroke	ストローク	笔触
+두께	Width	太さ	粗细
+주석 표시	Show markup	注釈を表示	显示批注
+재생 구간에 이동할 북마크가 없습니다	No bookmark to go to in the playback range	再生範囲に移動できるブックマークがありません	播放范围内没有可跳转的书签
+프레임 메모	Frame notes	フレームメモ	帧备注
+메모 편집	Edit note	メモを編集	编辑备注
+메모 추가	Add note	メモを追加	添加备注
+북마크 해제	Remove bookmark	ブックマークを解除	取消书签
+북마크 추가	Add bookmark	ブックマークを追加	添加书签
+현재 프레임 북마크	Bookmark this frame	現在のフレームをブックマーク	为当前帧加书签
+프레임 메모 없음	No frame notes	フレームメモなし	没有帧备注
+재생 구간 밖의 메모입니다	This note is outside the playback range	再生範囲の外にあるメモです	该备注在播放范围之外
+프레임 {} 메모	Note for frame {}	フレーム {} のメモ	第 {} 帧备注
+제목	Title	タイトル	标题
+메모	Note	メモ	备注
+저장	Save	保存	保存
+메모 삭제	Delete note	メモを削除	删除备注
+영상을 불러오는 중	Loading video	動画を読み込み中	正在加载视频
+첫 영상을 추가하세요	Add your first video	最初の動画を追加してください	添加第一个视频
+파일을 여기로 끌어다 놓아도 됩니다	You can also drop files here	ここにファイルをドロップすることもできます	也可以把文件拖放到这里
+영상 추가	Add video	動画を追加	添加视频
+화면 맞추기	Fit to view	画面に合わせる	适应画面
+일시정지	Pause	一時停止	暂停
+재생	Play	再生	播放
+구간 반복	Loop range	範囲をリピート	循环播放
+재생 속도	Playback speed	再生速度	播放速度
+미리보기 화질	Preview quality	プレビュー画質	预览画质
+영상 불투명도	Video opacity	動画の不透明度	视频不透明度
+불투명도 되돌리기	Reset opacity	不透明度を戻す	重置不透明度
+음량	Volume	音量	音量
+음소거	Mute	ミュート	静音
+내보내기…	Export…	書き出し…	导出…
+{} 옮기기	Move {}	{} を移動	移动 {}
+오디오	Audio	オーディオ	音频
+프레임을 표시할 수 없습니다	This frame can't be shown	フレームを表示できません	无法显示该帧
+첫 프레임 준비 중	Preparing the first frame	最初のフレームを準備中	正在准备首帧
+켬	on	オン	开
+끔	off	オフ	关
+구간 반복 {}	Loop {}	リピート {}	循环 {}
+음소거 {}	Mute {}	ミュート {}	静音 {}
+다음	Next	次へ	下一个
+이전	Previous	前へ	上一个
+재생 구간 안에 {} 주석이 없습니다	{} markup: none in the playback range	{}: 再生範囲に注釈がありません	{}：播放范围内没有批注
+주석 표시 {}	Markup {}	注釈の表示 {}	批注显示 {}
+어니언 스케치 {}	Onion skin {}	オニオンスキン {}	洋葱皮 {}
+영상 불투명도 {}%	Video opacity {}%	動画の不透明度 {}%	视频不透明度 {}%
+다시 실행할 주석이 없습니다	Nothing to redo	やり直す注釈がありません	没有可重做的批注
+실행 취소할 주석이 없습니다	Nothing to undo	元に戻す注釈がありません	没有可撤销的批注
+영상을 찾을 수 없음: {} — 같은 이름의 영상을 추가하면 주석이 연결됩니다	Video not found: {} — add a video with the same name to reconnect its markup	動画が見つかりません: {} — 同じ名前の動画を追加すると注釈がつながります	找不到视频：{} — 添加同名视频即可重新关联批注
+아직 표시할 수 없는 소스 {}개는 파일에 그대로 보존됩니다	{} sources that can't be shown yet stay in the file as they are	まだ表示できないソース {} 件はファイルにそのまま残ります	{} 个暂时无法显示的源会原样保留在文件中
+그대로 종료하면 이번 변경 사항이 사라집니다.	If you quit now, these changes will be lost.	このまま終了すると、今回の変更は失われます。	直接退出将丢失本次更改。
+저장 후 종료	Save and quit	保存して終了	保存并退出
+그대로 홈으로 가면 이번 변경 사항이 사라집니다.	If you go home now, these changes will be lost.	このままホームに戻ると、今回の変更は失われます。	直接返回主页将丢失本次更改。
+저장 후 홈으로	Save and go home	保存してホームへ	保存并返回主页
+그대로 다시 시작하면 이번 변경 사항이 사라집니다.	If you restart now, these changes will be lost.	このまま再起動すると、今回の変更は失われます。	直接重启将丢失本次更改。
+저장 후 시작	Save and restart	保存して再起動	保存并重启
+다른 프로젝트를 열면 이번 변경 사항이 사라집니다.	If you open another project, these changes will be lost.	別のプロジェクトを開くと、今回の変更は失われます。	打开其他项目将丢失本次更改。
+저장 후 열기	Save and open	保存して開く	保存并打开
+변경 사항을 저장할까요?	Save your changes?	変更を保存しますか?	要保存更改吗？
+현재 프로젝트에 저장하지 않은 변경 사항이 있습니다.	This project has changes that aren't saved.	現在のプロジェクトに保存していない変更があります。	当前项目有未保存的更改。
+저장 안 함	Don't save	保存しない	不保存
+패키지에 넣을 동영상을 먼저 불러오세요	Add a video to the package first	パッケージに入れる動画を先に読み込んでください	请先导入要打包的视频
+패키지 저장 실패: {}	Couldn't save the package: {}	パッケージを保存できません: {}	无法保存项目包：{}
+패키지 저장됨 · {}	Package saved · {}	パッケージを保存しました · {}	项目包已保存 · {}
+동영상을 프로젝트 파일에 담는 중	Putting the videos into the project file	動画をプロジェクトファイルに入れています	正在将视频写入项目文件
+저장 실패: {}	Couldn't save: {}	保存できません: {}	保存失败：{}
+저장됨 · {}	Saved · {}	保存しました · {}	已保存 · {}
+오디오 출력 장치가 없습니다.	There is no audio output device.	オーディオ出力デバイスがありません。	没有音频输出设备。
+지원하지 않는 출력 형식: {}	Unsupported output format: {}	対応していない出力形式: {}	不支持的输出格式：{}
+픽셀 지우기	Erase pixels	ピクセルを消す	擦除像素
+오브젝트 지우기	Erase objects	オブジェクトを消す	擦除对象
+드래그 선택	Box select	ドラッグ選択	框选
+텍스트 주석	Text markup	テキスト注釈	文本批注
+펜 주석	Pen markup	ペン注釈	画笔批注
+사각형 주석	Rectangle markup	四角形の注釈	矩形批注
+원형 주석	Circle markup	円の注釈	圆形批注
+화살표 주석	Arrow markup	矢印の注釈	箭头批注
+직선 주석	Line markup	直線の注釈	直线批注
+텍스트 편집	Edit text	テキストを編集	编辑文本
+텍스트 복사	Copy text	テキストをコピー	复制文本
+선 두께	Line width	線の太さ	线条粗细
+도형 채우기	Fill shape	図形を塗りつぶす	填充形状
+불투명도	Opacity	不透明度	不透明度
+맨 앞으로 보내기	Bring to front	最前面へ	置于顶层
+맨 뒤로 보내기	Send to back	最背面へ	置于底层
+복제	Duplicate	複製	复制一份
+주석 삭제	Delete markup	注釈を削除	删除批注
+잠긴 주석입니다	This markup is locked	ロックされた注釈です	该批注已锁定
+텍스트 입력	Type text	テキストを入力	输入文本
+진하기	Strength	濃さ	浓度
+선 색상	Line color	線の色	线条颜色
+채우기	Fill	塗り	填充
+삭제 · Delete	Delete · Delete	削除 · Delete	删除 · Delete
+글자 작게	Smaller text	文字を小さく	缩小文字
+글자 크기	Text size	文字サイズ	文字大小
+글자 크게	Larger text	文字を大きく	放大文字
+굵게	Bold	太字	粗体
+기울임	Italic	斜体	斜体
+글자 색상	Text color	文字の色	文字颜色
+텍스트 배경	Text background	テキストの背景	文本背景
+배경 넣기	Add background	背景を付ける	添加背景
+완료 · Enter	Done · Enter	完了 · Enter	完成 · Enter
+텍스트 편집 완료	Finish editing text	テキスト編集を完了	完成文本编辑
+동영상 불러오기	Import video	動画を読み込む	导入视频
+동영상 다운로드	Download video	動画をダウンロード	下载视频
+프로젝트 열기	Open project	プロジェクトを開く	打开项目
+프로젝트 저장	Save project	プロジェクトを保存	保存项目
+다른 이름으로 저장	Save as	名前を付けて保存	另存为
+영상 포함 패키지로 저장	Save package with videos	動画入りパッケージで保存	保存为含视频的项目包
+주석 실행 취소	Undo markup	注釈を元に戻す	撤销批注
+주석 다시 실행	Redo markup	注釈をやり直す	重做批注
+현재 프레임 메모	Note for this frame	現在のフレームのメモ	当前帧备注
+북마크 추가 / 삭제	Add / remove bookmark	ブックマークの追加 / 解除	添加 / 取消书签
+이전 북마크	Previous bookmark	前のブックマーク	上一个书签
+다음 북마크	Next bookmark	次のブックマーク	下一个书签
+설정	Settings	設定	设置
+선택을 재생 구간으로	Use selection as playback range	選択を再生範囲にする	将所选设为播放范围
+전체 재생 구간	Whole video as range	全体を再生範囲にする	整段播放范围
+뷰어 모드	Viewer mode	ビューアーモード	查看器模式
+전체화면	Full screen	全画面	全屏
+맨 위에 고정	Always on top	常に最前面	窗口置顶
+업데이트 확인	Check for updates	アップデートを確認	检查更新
+파일	File	ファイル	文件
+정보	About	情報	关于
+편집	Edit	編集	编辑
+보기	View	表示	视图
+분석	Analyze	分析	分析
+창	Window	ウィンドウ	窗口
+격자	Grid	グリッド	网格
+최소화	Minimize	最小化	最小化
+이전 크기로	Restore	元のサイズに戻す	还原
+최대화	Maximize	最大化	最大化
+닫기	Close	閉じる	关闭
+맨 위 고정 해제	Stop keeping on top	最前面を解除	取消置顶
+모두 끄기	Turn all off	すべてオフ	全部关闭
+다시 붙이기	Dock again	元に戻す	重新停靠
+별도 창으로 열기	Open in own window	別ウィンドウで開く	在独立窗口中打开
+뷰어	Viewer	ビューアー	查看器
+타임라인	Timeline	タイムライン	时间轴
+왼쪽	Left	左	左侧
+오른쪽	Right	右	右侧
+위쪽	Top	上	上方
+아래쪽	Bottom	下	下方
+가운데	Center	中央	中央
+별도 창	Own window	別ウィンドウ	独立窗口
+숨김	Hidden	非表示	隐藏
+별도 창으로 분리	Move to own window	別ウィンドウに分離	分离为独立窗口
+다운로드 중입니다. 먼저 취소하거나 끝날 때까지 기다리세요.	A download is running. Cancel it or wait until it is done.	ダウンロード中です。キャンセルするか、終わるまでお待ちください。	正在下载。请先取消或等待完成。
+영상과 소리를 합치는 중…	Joining video and sound…	映像と音声を結合中…	正在合并视频和声音…
+프로젝트에 추가하는 중…	Adding to the project…	プロジェクトに追加中…	正在添加到项目…
+추가했습니다: {}	Added: {}	追加しました: {}	已添加：{}
+받았지만 프로젝트에 추가하지 못했습니다. {}	Downloaded, but couldn't be added to the project. {}	ダウンロードしましたが、プロジェクトに追加できませんでした。{}	已下载，但无法添加到项目。{}
+저장할 폴더를 선택하세요.	Choose a folder to save to.	保存先のフォルダーを選んでください。	请选择保存文件夹。
+준비하는 중…	Getting ready…	準備中…	正在准备…
+취소했습니다. 다시 다운로드하면 이어서 받습니다.	Canceled. Download again to pick up where it stopped.	キャンセルしました。もう一度ダウンロードすると続きから始まります。	已取消。再次下载会从中断处继续。
+링크를 넣으면 영상을 받아 프로젝트에 추가합니다.	Paste a link to download the video into your project.	リンクを入れると、動画をダウンロードしてプロジェクトに追加します。	粘贴链接即可下载视频并添加到项目。
+https://로 시작하는 영상 링크를 넣어 주세요.	Enter a video link that starts with https://.	https:// で始まる動画のリンクを入れてください。	请输入以 https:// 开头的视频链接。
+붙여넣기	Paste	貼り付け	粘贴
+지우기	Clear	消去	清除
+YouTube, bilibili 등의 영상 링크	Video link from YouTube, bilibili and others	YouTube、bilibili などの動画リンク	YouTube、bilibili 等视频链接
+영상 정보를 불러올 수 없음	Couldn't get the video's details	動画の情報を取得できません	无法获取视频信息
+영상을 확인하는 중…	Looking at the video…	動画を確認中…	正在检查视频…
+형식	Format	形式	格式
+영상+소리	Video + sound	映像＋音声	视频+声音
+영상만	Video only	映像のみ	仅视频
+소리만	Sound only	音声のみ	仅声音
+화질	Quality	画質	画质
+저장 위치	Save to	保存先	保存位置
+영상을 저장할 폴더	Folder for videos	動画を保存するフォルダー	保存视频的文件夹
+로그인해야 볼 수 있는 영상에만 필요합니다. 브라우저에서 내보낸 cookies.txt를 고르세요.	Only needed for videos that require signing in. Choose a cookies.txt exported from your browser.	ログインが必要な動画にだけ必要です。ブラウザーから書き出した cookies.txt を選んでください。	仅用于需要登录的视频。请选择从浏览器导出的 cookies.txt。
+로그인 쿠키	Sign-in cookies	ログイン用 Cookie	登录 Cookie
+사용 안 함	Not used	使わない	不使用
+쿠키 파일	Cookie file	Cookie ファイル	Cookie 文件
+쿠키	Cookies	Cookie	Cookie
+모든 파일	All files	すべてのファイル	所有文件
+자동 (최고 화질)	Automatic (best quality)	自動 (最高画質)	自动（最高画质）
+해상도 확인 중…	Checking resolutions…	解像度を確認中…	正在检查分辨率…
+자동 (해상도 정보 없음)	Automatic (resolutions unknown)	自動 (解像度の情報なし)	自动（无分辨率信息）
+기록 닫기	Hide log	ログを閉じる	隐藏日志
+기록 보기	Show log	ログを表示	显示日志
+다운로드	Download	ダウンロード	下载
+내보내기를 취소했습니다.	Export was canceled.	書き出しをキャンセルしました。	已取消导出。
+어디서나 재생	Plays anywhere	どこでも再生	随处可播放
+작은 파일 · 느림	Small file · slow	小さいファイル · 低速	文件小 · 较慢
+더 작은 파일 · 느림	Smaller file · slow	より小さい · 低速	文件更小 · 较慢
+편집용 고화질	High quality for editing	編集用の高画質	剪辑用高画质
+Avid 편집용	For editing in Avid	Avid 編集用	用于 Avid 剪辑
+소리 없는 움짤	Animation, no sound	音声なしの動く画像	无声动图
+손실 없음	Lossless	劣化なし	无损
+작은 파일	Small file	小さいファイル	文件小
+인쇄·합성용	For print and compositing	印刷・合成用	用于印刷与合成
+손실 없이 작게	Small and lossless	劣化なしで小さく	无损且小巧
+압축하지 않음	Uncompressed	無圧縮	未压缩
+손실 없는 압축	Lossless compression	劣化のない圧縮	无损压缩
+작고 좋은 음질	Small with good sound	小さくて良い音質	小巧且音质好
+표준	Standard	標準	标准
+높음	High	高	高
+16비트	16-bit	16 ビット	16 位
+24비트	24-bit	24 ビット	24 位
+32비트	32-bit	32 ビット	32 位
+같은 이름의 폴더가 이미 있습니다. 다른 이름을 지정하세요.	A folder with this name already exists. Choose another name.	同じ名前のフォルダーがあります。別の名前を指定してください。	已有同名文件夹。请使用其他名称。
+인코더가 멈췄습니다.	The encoder stopped.	エンコーダーが停止しました。	编码器已停止。
+영상을 끝까지 만들지 못했습니다.	The video couldn't be made to the end.	動画を最後まで作れませんでした。	未能完整生成视频。
+H.264에는 인코더가 필요합니다.	H.264 needs an encoder.	H.264 にはエンコーダーが必要です。	H.264 需要编码器。
+영상 인코더가 프레임을 반환하지 않았습니다.	The video encoder returned no frame.	動画エンコーダーがフレームを返しませんでした。	视频编码器没有返回帧。
+영상 인코더가 없습니다.	There is no video encoder.	動画エンコーダーがありません。	没有视频编码器。
+이 영상에는 소리가 없습니다.	This video has no sound.	この動画には音声がありません。	该视频没有声音。
+3분할	Thirds	三分割	三分法
+황금비율	Golden ratio	黄金比	黄金比例
+황금 나선	Golden spiral	黄金らせん	黄金螺旋
+황금 삼각형	Golden triangles	黄金三角形	黄金三角
+대각선	Diagonals	対角線	对角线
+다이내믹 대칭	Dynamic symmetry	ダイナミックシンメトリー	动态对称
+중앙 십자선	Center cross	中央の十字線	中心十字线
+균등 격자 10 × 10	Even grid 10 × 10	均等グリッド 10 × 10	均匀网格 10 × 10
+정사각 격자	Square grid	正方形グリッド	方形网格
+안전 영역	Safe areas	セーフエリア	安全区域
+원근 격자	Perspective grid	パースグリッド	透视网格
+지평선	Horizon	地平線	地平线
+시작하기	Start	はじめる	开始使用
+열기	Open	開く	打开
+영상이나 프로젝트 파일을 창에 끌어다 놓아도 됩니다.	You can also drop videos and project files onto the window.	動画やプロジェクトファイルをウィンドウにドロップすることもできます。	也可以把视频或项目文件拖放到窗口中。
+최근 프로젝트	Recent projects	最近のプロジェクト	最近的项目
+최근 프로젝트 목록으로 보기	Show recent projects as a list	最近のプロジェクトをリストで表示	以列表显示最近的项目
+최근 프로젝트 그리드로 보기	Show recent projects as a grid	最近のプロジェクトをグリッドで表示	以网格显示最近的项目
+아직 최근 프로젝트가 없습니다	No recent projects yet	最近のプロジェクトはまだありません	还没有最近的项目
+프로젝트를 저장하거나 열면 여기에 나타납니다.	Projects appear here once you save or open them.	プロジェクトを保存または開くと、ここに表示されます。	保存或打开项目后会显示在这里。
+영상 {}개	Videos: {}	動画 {} 件	{} 个视频
+년	yr	年	年
+개월	mo	か月	个月
+일	d	日	天
+시간	h	時間	小时
+분	min	分	分钟
+방금 전	Just now	たった今	刚刚
+{}{} 전	{} {} ago	{}{}前	{}{}前
+재생할 수 있는 영상 또는 오디오 트랙이 없습니다.	There is no video or audio track that can be played.	再生できる映像または音声トラックがありません。	没有可播放的视频或音频轨道。
+미디어의 프레임 번호가 지원 범위를 초과합니다.	The media has more frames than supported.	メディアのフレーム番号が対応範囲を超えています。	媒体的帧编号超出支持范围。
+프레임 시간 정보가 없습니다.	The frames have no times.	フレームの時間情報がありません。	没有帧时间信息。
+프레임이 없습니다.	There are no frames.	フレームがありません。	没有帧。
+표시할 수 있는 동영상 프레임이 없습니다.	There are no video frames to show.	表示できる動画フレームがありません。	没有可显示的视频帧。
+영상 및 오디오	Video and audio	動画とオーディオ	视频和音频
+동영상	Video	動画	视频
+CHARONOS 프로젝트	CHARONOS project	CHARONOS プロジェクト	CHARONOS 项目
+프로젝트, 영상 및 오디오	Projects, video and audio	プロジェクト、動画、オーディオ	项目、视频和音频
+가벼움 · 최대 960px	Light · up to 960px	軽い · 最大 960px	轻量 · 最高 960px
+중간 · 최대 1280px	Medium · up to 1280px	中 · 最大 1280px	中等 · 最高 1280px
+높음 · 최대 1920px	High · up to 1920px	高 · 最大 1920px	高 · 最高 1920px
+원본 해상도	Original resolution	元の解像度	原始分辨率
+영상이 없습니다.	There is no picture.	映像がありません。	没有画面。
+디코딩한 프레임의 크기가 올바르지 않습니다.	The decoded frame has a wrong size.	デコードしたフレームのサイズが正しくありません。	解码后的帧尺寸不正确。
+안전하지 않은 주소	Unsafe address	安全でないアドレス	不安全的地址
+허용되지 않은 서버: {}	Server not allowed: {}	許可されていないサーバー: {}	不允许的服务器：{}
+잘못된 주소	Invalid address	アドレスが正しくありません	地址无效
+주소가 너무 많이 바뀝니다	The address changes too often	アドレスの転送が多すぎます	地址重定向次数过多
+서버가 응답하지 않습니다	The server doesn't answer	サーバーが応答しません	服务器没有响应
+인터넷에 연결할 수 없습니다	Can't connect to the internet	インターネットに接続できません	无法连接到互联网
+안전한 연결을 만들 수 없습니다	Can't make a secure connection	安全な接続を確立できません	无法建立安全连接
+연결 오류 {}	Connection error {}	接続エラー {}	连接错误 {}
+GitHub 요청 한도를 넘었습니다. 잠시 뒤 다시 시도하세요	Too many requests to GitHub. Try again in a while	GitHub の要求回数の上限を超えました。しばらくしてからもう一度お試しください	已超出 GitHub 请求限制。请稍后再试
+아직 공개된 릴리즈가 없습니다	No release has been published yet	公開されたリリースはまだありません	还没有公开的版本
+서버 응답 {}	Server answered {}	サーバーの応答 {}	服务器响应 {}
+파일이 예상보다 큽니다	The file is larger than expected	ファイルが予想より大きいです	文件比预期大
+이 시스템에서는 업데이트를 지원하지 않습니다	Updates aren't supported on this system	このシステムではアップデートに対応していません	此系统不支持更新
+켜기	Turn on	オンにする	开启
+이전 그림	Previous drawings	前の絵	之前的画
+개		枚	张
+다음 그림	Next drawings	次の絵	之后的画
+이전·다음을 색으로 구분	Color previous and next	前後を色で区別	用颜色区分前后
+빨강	Red	赤	红色
+주황	Orange	オレンジ	橙色
+모래색	Sand	砂色	沙色
+회녹색	Gray green	灰緑	灰绿色
+파랑	Blue	青	蓝色
+보라	Purple	紫	紫色
+흰색	White	白	白色
+채도 · 밝기	Saturation · Brightness	彩度 · 明るさ	饱和度 · 亮度
+색조	Hue	色相	色相
+현재 색 저장	Save this color	現在の色を保存	保存当前颜色
+저장한 색 · 우클릭으로 삭제	Saved color · Right-click to delete	保存した色 · 右クリックで削除	已保存的颜色 · 右键删除
+오디오: {}	Audio: {}	オーディオ: {}	音频：{}
+오디오 출력을 계속할 수 없어 영상만 재생합니다.	Sound output stopped, so only the picture plays.	オーディオ出力を続けられないため、映像だけを再生します。	音频输出中断，仅播放画面。
+내보내기	Export	書き出し	导出
+플레이블라스트	Playblast	プレイブラスト	拍屏
+내보내기 작업이 중단되었습니다.	The export was interrupted.	書き出しが中断されました。	导出已中断。
+{} 진행 중	{} in progress	{} 中	正在{}
+취소하는 중…	Canceling…	キャンセル中…	正在取消…
+{} / {} 프레임	{} / {} frames	{} / {} フレーム	{} / {} 帧
+내보내기 진행률	Export progress	書き出しの進み具合	导出进度
+{} 완료	{} finished	{} 完了	{}完成
+경로 복사	Copy path	パスをコピー	复制路径
+폴더 열기	Open folder	フォルダーを開く	打开文件夹
+{} 파일이 이미 있습니다. 다른 이름을 지정하세요.	{} already exists. Choose another name.	{} はすでにあります。別の名前を指定してください。	{} 已存在。请使用其他名称。
+불러온 영상과 다른 파일 이름을 지정하세요.	Choose a name that differs from the videos in use.	読み込んだ動画と違うファイル名を指定してください。	请使用与已导入视频不同的文件名。
+이미지를 담을 새 폴더의 이름	Name of the new folder for the images	画像を入れる新しいフォルダーの名前	存放图片的新文件夹名称
+{} 저장	Save {}	{} の保存	保存{}
+재생 구간	Playback range	再生範囲	播放范围
+선택 구간	Selection	選択範囲	所选范围
+직접 지정	Custom	指定	自定义
+현재 프레임	This frame	現在のフレーム	当前帧
+영상	Video	動画	视频
+이미지	Image	画像	图片
+클릭해서 프레임 번호 입력	Click to type a frame number	クリックしてフレーム番号を入力	点击输入帧编号
+시작 프레임은 끝 프레임보다 앞에 있어야 합니다.	The first frame must come before the last one.	開始フレームは終了フレームより前にしてください。	起始帧必须在结束帧之前。
+{}프레임	{} frames	{} フレーム	{} 帧
+범위를 확인하세요	Check the range	範囲を確認してください	请检查范围
+프레임 범위	Frame range	フレーム範囲	帧范围
+시작	First	開始	起始
+끝	Last	終了	结束
+포함 항목	Include	含めるもの	包含内容
+프레임 번호	Frame number	フレーム番号	帧编号
+영상 밖으로 나간 주석도 포함	Include markup outside the video	動画の外に出た注釈も含める	包含超出视频的批注
+주석을 포함할 때 고를 수 있습니다.	Available when markup is included.	注釈を含めるときに選べます。	包含批注时可选。
+이 범위에는 영상 밖으로 나간 주석이 없습니다.	No markup reaches outside the video in this range.	この範囲には動画の外に出た注釈がありません。	此范围内没有超出视频的批注。
+주석이 모두 들어가도록 화면을 넓힙니다.	The picture grows until all markup fits.	注釈がすべて入るように画面を広げます。	扩大画面以容纳所有批注。
+영상 밖으로 나간 부분은 잘립니다.	Parts outside the video are cut off.	動画の外に出た部分は切り取られます。	超出视频的部分会被裁掉。
+음질	Sound quality	音質	音质
+48 kHz · 스테레오	48 kHz · stereo	48 kHz · ステレオ	48 kHz · 立体声
+출력 설정	Output	出力設定	输出设置
+해상도	Resolution	解像度	分辨率
+초당 프레임	Frames per second	1 秒あたりのフレーム	每秒帧数
+프로파일	Profile	プロファイル	配置
+압축 품질	Compression quality	圧縮品質	压缩质量
+업스케일러 (FSR 1)	Upscaler (FSR 1)	アップスケーラー (FSR 1)	超分辨率 (FSR 1)
+크기를 일반 방식으로 맞춥니다.	Resizes in the ordinary way.	通常の方法でサイズを合わせます。	以普通方式调整尺寸。
+원본 크기 그대로라서 쓰지 않습니다.	Not used, because the size stays the same.	元のサイズのままなので使いません。	尺寸不变，因此不使用。
+작은 영상을 선명하게 키웁니다. 최대 2배까지 커집니다.	Enlarges small videos sharply, up to 2×.	小さい動画をくっきり拡大します。最大 2 倍です。	清晰放大小视频，最高 2 倍。
+작게 처리한 뒤 선명하게 키워서 더 빨리 내보냅니다.	Works at a small size and enlarges sharply, which is faster.	小さく処理してからくっきり拡大し、より速く書き出します。	先以小尺寸处理再清晰放大，导出更快。
+이 크기는 바로 줄이는 편이 더 빨라서 쓰지 않습니다.	Not used, because shrinking directly is faster at this size.	このサイズは直接縮小する方が速いため使いません。	此尺寸直接缩小更快，因此不使用。
+새 폴더에 프레임마다 이미지 한 장씩 저장합니다.	Saves one image per frame in a new folder.	新しいフォルダーにフレームごとに画像を 1 枚ずつ保存します。	在新文件夹中为每帧保存一张图片。
+영상이 없습니다	There is no picture	映像がありません	没有画面
+내보낼 프레임의 크기가 올바르지 않습니다	The frame to export has a wrong size	書き出すフレームのサイズが正しくありません	要导出的帧尺寸不正确
+프로젝트 파일 형식이 올바르지 않습니다: {}	The project file is damaged: {}	プロジェクトファイルの形式が正しくありません: {}	项目文件格式不正确：{}
+이 프로젝트는 더 새로운 CHARONOS 버전에서 만들어졌습니다.	This project was made with a newer version of CHARONOS.	このプロジェクトは新しいバージョンの CHARONOS で作られています。	该项目由更新版本的 CHARONOS 创建。
+CHARONOS 프로젝트가 아니거나 너무 오래된 형식입니다.	This isn't a CHARONOS project, or its format is too old.	CHARONOS プロジェクトではないか、形式が古すぎます。	这不是 CHARONOS 项目，或格式过旧。
+폴더 이름을 입력하세요.	Enter a folder name.	フォルダー名を入力してください。	请输入文件夹名称。
+이미 같은 이름의 폴더가 있습니다.	A folder with this name already exists.	同じ名前のフォルダーがすでにあります。	已有同名文件夹。
+폴더를 찾을 수 없습니다.	The folder couldn't be found.	フォルダーが見つかりません。	找不到文件夹。
+현재 레이어가 잠겨 있습니다	The current layer is locked	現在のレイヤーはロックされています	当前图层已锁定
+현재 레이어가 숨겨져 있습니다	The current layer is hidden	現在のレイヤーは非表示です	当前图层已隐藏
+저장할 폴더를 찾을 수 없습니다.	The folder to save to couldn't be found.	保存先のフォルダーが見つかりません。	找不到保存文件夹。
+프로젝트에 세션이 없습니다.	The project has no session.	プロジェクトにセッションがありません。	项目中没有会话。
+패키지에 넣을 모든 동영상을 먼저 불러오세요.	Add all videos of the package first.	パッケージに入れる動画をすべて先に読み込んでください。	请先导入要打包的所有视频。
+소스 목록이 없습니다.	There is no list of sources.	ソースの一覧がありません。	没有源列表。
+홈 화면	Home screen	ホーム画面	主页
+빈 프로젝트	Empty project	空のプロジェクト	空项目
+가벼움	Light	軽い	轻量
+중간	Medium	中	中等
+끄기	Off	オフ	关闭
+1분	1 min	1 分	1 分钟
+5분	5 min	5 分	5 分钟
+10분	10 min	10 分	10 分钟
+빠르게	Fast	速い	快
+보통	Normal	標準	正常
+느리게	Slow	ゆっくり	慢
+일반	General	一般	常规
+화면	Screen	画面	界面
+단축키	Shortcuts	ショートカット	快捷键
+설정을 저장하지 못했습니다.	Couldn't save the settings.	設定を保存できませんでした。	无法保存设置。
+Ctrl+C, Ctrl+X, Ctrl+V는 텍스트에 쓰입니다.	Ctrl+C, Ctrl+X and Ctrl+V are used for text.	Ctrl+C、Ctrl+X、Ctrl+V はテキストに使います。	Ctrl+C、Ctrl+X、Ctrl+V 用于文本。
+Tab과 Enter는 쓸 수 없습니다.	Tab and Enter can't be used.	Tab と Enter は使えません。	不能使用 Tab 和 Enter。
+‘{}’에서 ‘{}’(으)로 옮겼습니다.	Moved from “{}” to “{}”.	「{}」から「{}」に移しました。	已从“{}”移到“{}”。
+시작 화면	Start with	起動時の画面	启动画面
+자동 저장	Autosave	自動保存	自动保存
+저장한 적 있는 프로젝트만. 영상 포함 패키지는 제외합니다.	Only projects that were saved before. Packages with videos are left out.	一度保存したプロジェクトのみ。動画入りパッケージは除きます。	仅限已保存过的项目，不包括含视频的项目包。
+업데이트 자동 확인	Check for updates by itself	アップデートを自動で確認	自动检查更新
+창을 다른 프로그램보다 앞에 둡니다.	Keeps the window in front of other programs.	ウィンドウを他のプログラムより前に表示します。	让窗口保持在其他程序前面。
+인터페이스 애니메이션	Interface animations	インターフェースのアニメーション	界面动画
+메뉴와 창, 새로 추가한 항목이 짧게 움직입니다.	Menus, windows and new items move briefly.	メニューやウィンドウ、追加した項目が短く動きます。	菜单、窗口和新增项目会有短暂动画。
+애니메이션 속도	Animation speed	アニメーションの速さ	动画速度
+인터페이스 크기	Interface size	インターフェースのサイズ	界面大小
+도움말 표시	Show tooltips	ヒントを表示	显示提示
+버튼 위에 마우스를 두면 설명이 나옵니다.	Explains buttons when the mouse rests on them.	ボタンにマウスを置くと説明が出ます。	鼠标停在按钮上时显示说明。
+낮을수록 큰 영상을 가볍게 재생합니다.	Lower quality plays large videos more smoothly.	低いほど大きな動画を軽く再生します。	画质越低，大视频播放越流畅。
+구간 반복으로 시작	Start with loop on	リピートをオンにして開始	默认开启循环
+영상을 고를 때마다 반복을 켭니다.	Turns looping on whenever you choose a video.	動画を選ぶたびにリピートをオンにします。	每次选择视频时开启循环。
+기본 음량	Default volume	標準の音量	默认音量
+여러 프레임 이동 간격	Frames per large step	複数フレーム移動の間隔	多帧跳转间隔
+ 프레임	 frames	 フレーム	 帧
+기본 선 두께	Default line width	標準の線の太さ	默认线条粗细
+도형을 그린 뒤 선택 도구로	Back to Select after a shape	図形を描いたら選択ツールに戻る	画完形状后切回选择工具
+끄면 같은 도형을 이어서 그릴 수 있습니다.	Turn this off to draw the same shape again and again.	オフにすると同じ図形を続けて描けます。	关闭后可连续绘制同一形状。
+주석을 켠 채로 시작	Start with markup shown	注釈を表示して開始	启动时显示批注
+저장 폴더	Folder	保存フォルダー	保存文件夹
+원본 영상이 있는 폴더	Folder of the original video	元の動画があるフォルダー	原视频所在文件夹
+영상 폴더	With the video	動画の場所	视频文件夹
+지정 폴더	Fixed folder	指定フォルダー	指定文件夹
+폴더 바꾸기…	Change folder…	フォルダーを変更…	更改文件夹…
+끝나면 폴더 열기	Open folder when done	完了後にフォルダーを開く	完成后打开文件夹
+저장한 파일을 탐색기에서 보여 줍니다.	Shows the saved file in Explorer.	保存したファイルをエクスプローラーで表示します。	在资源管理器中显示保存的文件。
+마지막 내보내기 설정 기억	Remember the last export	前回の書き出し設定を記憶	记住上次导出设置
+형식과 해상도, 품질을 다음에도 그대로 씁니다.	Keeps the format, resolution and quality for next time.	形式、解像度、品質を次回も使います。	下次沿用格式、分辨率和质量。
+새 키를 누르세요. Esc를 누르면 취소합니다.	Press a new key. Esc cancels.	新しいキーを押してください。Esc でキャンセルします。	请按下新按键。按 Esc 取消。
+바꿀 키를 클릭한 뒤 새 키를 누르세요.	Click a key to change, then press the new one.	変更するキーをクリックしてから新しいキーを押してください。	点击要更改的按键，然后按下新按键。
+{} 단축키	Shortcut for {}	{} のショートカット	{} 的快捷键
+키 입력…	Press a key…	キー入力…	按下按键…
+없음	None	なし	无
+기본값	Default	標準	默认
+처음 단축키로	Back to the first shortcut	最初のショートカットに戻す	恢复默认快捷键
+단축키 지우기	Remove shortcut	ショートカットを消去	清除快捷键
+모든 설정과 단축키를 처음으로 되돌릴까요?	Reset all settings and shortcuts?	すべての設定とショートカットを初期状態に戻しますか?	要将所有设置和快捷键恢复为初始状态吗？
+초기화	Reset	リセット	重置
+{} 초기화	Reset {}	{}をリセット	重置{}
+모두 초기화	Reset everything	すべてリセット	全部重置
+내보낼 폴더 선택	Choose the export folder	書き出し先のフォルダーを選択	选择导出文件夹
+재생 / 일시정지	Play / Pause	再生 / 一時停止	播放 / 暂停
+이전 프레임	Previous frame	前のフレーム	上一帧
+다음 프레임	Next frame	次のフレーム	下一帧
+여러 프레임 뒤로	Back several frames	数フレーム戻る	后退多帧
+여러 프레임 앞으로	Forward several frames	数フレーム進む	前进多帧
+처음으로	To the start	先頭へ	跳到开头
+끝으로	To the end	末尾へ	跳到结尾
+이전 주석	Previous markup	前の注釈	上一个批注
+다음 주석	Next markup	次の注釈	下一个批注
+선택 도구	Select tool	選択ツール	选择工具
+연필 도구	Pencil tool	鉛筆ツール	铅笔工具
+지우개 도구	Eraser tool	消しゴムツール	橡皮擦工具
+텍스트 도구	Text tool	テキストツール	文本工具
+화살표 도구	Arrow tool	矢印ツール	箭头工具
+직선 도구	Line tool	直線ツール	直线工具
+사각형 도구	Rectangle tool	四角形ツール	矩形工具
+원 도구	Circle tool	円ツール	圆形工具
+영상 더 진하게	Stronger video	動画を濃く	视频更浓
+영상 더 흐리게	Fainter video	動画を薄く	视频更淡
+북마크와 메모	Bookmarks and notes	ブックマークとメモ	书签和备注
+{}: 오디오 채널 구성을 지원하지 않습니다.	{}: This audio channel layout isn't supported.	{}: オーディオのチャンネル構成に対応していません。	{}：不支持该音频声道布局。
+재생 도중 오디오 샘플 형식이 바뀌었습니다.	The audio sample format changed during playback.	再生中にオーディオのサンプル形式が変わりました。	播放过程中音频采样格式发生变化。
+오디오 패킷이 너무 큽니다.	An audio packet is too large.	オーディオパケットが大きすぎます。	音频数据包过大。
+오디오 요청 범위를 지원하지 않습니다.	The requested audio range isn't supported.	要求されたオーディオ範囲に対応していません。	不支持所请求的音频范围。
+오디오 요청 범위	Requested audio range	要求されたオーディオ範囲	请求的音频范围
+리샘플링 요청 범위가 너무 큽니다.	The range to resample is too large.	リサンプリングの範囲が大きすぎます。	重采样范围过大。
+프레임	Frame	フレーム	帧
+이 프레임으로 이동	Go to this frame	このフレームへ移動	跳到此帧
+재생 시작점으로 설정	Start playback range here	再生開始点に設定	设为播放起点
+재생 끝점으로 설정	End playback range here	再生終了点に設定	设为播放终点
+플레이블라스트…	Playblast…	プレイブラスト…	拍屏…
+뷰어 모드 끄기	Leave viewer mode	ビューアーモードを終了	退出查看器模式
+전체화면 끝내기 (Esc)	Leave full screen (Esc)	全画面を終了 (Esc)	退出全屏 (Esc)
+구간 반복 켜짐 · 클릭해 끄기	Loop is on · Click to turn off	リピートはオン · クリックでオフ	循环已开启 · 点击关闭
+구간 반복 꺼짐 · 클릭해 켜기	Loop is off · Click to turn on	リピートはオフ · クリックでオン	循环已关闭 · 点击开启
+업데이트했습니다	updated	更新しました	已更新
+최신 버전	up to date	最新です	已是最新
+영상 다운로더 yt-dlp {}  ·  {}	Video downloader yt-dlp {}  ·  {}	動画ダウンローダー yt-dlp {}  ·  {}	视频下载器 yt-dlp {}  ·  {}
+yt-dlp를 업데이트하지 못했습니다. {}.	Couldn't update yt-dlp. {}.	yt-dlp を更新できませんでした。{}。	无法更新 yt-dlp。{}。
+새 업데이트	New update	新しいアップデート	新的更新
+업데이트 설치 중	Installing update	アップデートをインストール中	正在安装更新
+업데이트를 설치했습니다	Update installed	アップデートをインストールしました	更新已安装
+업데이트하지 못했습니다	Couldn't update	アップデートできませんでした	更新失败
+새 업데이트가 있습니다	An update is available	新しいアップデートがあります	有可用更新
+다시 시작하면 v{}이 열립니다	Restart to open v{}	再起動すると v{} が開きます	重新启动后将打开 v{}
+다시 시작	Restart	再起動	重新启动
+다시 시도	Try again	再試行	重试
+설치	Install	インストール	安装
+나중에	Later	あとで	稍后
+직접 받기	Download yourself	直接ダウンロード	手动下载
+새 버전이 나오면 창 위쪽에서 알려 드립니다.	New versions are announced at the top of the window.	新しいバージョンが出ると、ウィンドウの上部でお知らせします。	有新版本时会在窗口顶部通知。
+업데이트를 확인하는 중…	Checking for updates…	アップデートを確認中…	正在检查更新…
+최신 버전입니다.	You have the latest version.	最新バージョンです。	已是最新版本。
+새 버전 v{}이 있습니다.	Version {} is available.	新しいバージョン v{} があります。	有新版本 v{}。
+v{}을 설치하는 중…	Installing v{}…	v{} をインストール中…	正在安装 v{}…
+v{}을 설치했습니다. 다시 시작하면 열립니다.	v{} is installed. It opens after a restart.	v{} をインストールしました。再起動すると開きます。	v{} 已安装，重新启动后生效。
+영상 다운로더 yt-dlp를 확인하는 중…	Checking the video downloader yt-dlp…	動画ダウンローダー yt-dlp を確認中…	正在检查视频下载器 yt-dlp…
+GitHub 응답을 읽을 수 없습니다	Couldn't read the answer from GitHub	GitHub の応答を読み取れません	无法读取 GitHub 的响应
+받은 파일이 게시된 파일과 다릅니다	The downloaded file differs from the published one	ダウンロードしたファイルが公開されたものと違います	下载的文件与发布的文件不一致
+업데이트 파일을 풀 수 없습니다	Couldn't unpack the update	アップデートファイルを展開できません	无法解压更新文件
+업데이트 파일에 프로그램이 없습니다	The update contains no program	アップデートファイルにプログラムがありません	更新文件中没有程序
+프로그램 폴더에 쓸 수 없습니다: {}	Can't write to the program folder: {}	プログラムのフォルダーに書き込めません: {}	无法写入程序文件夹：{}
+올바른 http 또는 https 영상 링크를 입력하세요	Enter a valid http or https video link	正しい http または https の動画リンクを入力してください	请输入有效的 http 或 https 视频链接
+링크의 서버를 찾을 수 없습니다. 인터넷 연결과 주소를 확인하세요	Couldn't find the link's server. Check your connection and the address	リンクのサーバーが見つかりません。接続とアドレスを確認してください	找不到链接的服务器。请检查网络连接和地址
+이 주소에서는 다운로드할 수 없습니다	Can't download from this address	このアドレスからはダウンロードできません	无法从此地址下载
+yt-dlp.exe가 없습니다. 프로그램과 같은 폴더에 yt-dlp.exe를 넣고 다시 시도하세요	yt-dlp.exe is missing. Put yt-dlp.exe next to the program and try again	yt-dlp.exe がありません。プログラムと同じフォルダーに yt-dlp.exe を入れてもう一度お試しください	缺少 yt-dlp.exe。请将 yt-dlp.exe 放到程序所在文件夹后重试
+임시 폴더를 만들 수 없습니다: {}	Can't create a temporary folder: {}	一時フォルダーを作成できません: {}	无法创建临时文件夹：{}
+yt-dlp를 실행할 수 없습니다: {}	Can't run yt-dlp: {}	yt-dlp を実行できません: {}	无法运行 yt-dlp：{}
+yt-dlp 배포 정보를 읽을 수 없습니다	Couldn't read the yt-dlp release	yt-dlp の配布情報を読み取れません	无法读取 yt-dlp 发布信息
+받은 yt-dlp가 게시된 파일과 다릅니다	The downloaded yt-dlp differs from the published file	ダウンロードした yt-dlp が公開されたファイルと違います	下载的 yt-dlp 与发布的文件不一致
+새 yt-dlp가 실행되지 않습니다	The new yt-dlp doesn't run	新しい yt-dlp が動作しません	新的 yt-dlp 无法运行
+새 yt-dlp의 버전이 다릅니다	The new yt-dlp has another version	新しい yt-dlp のバージョンが違います	新的 yt-dlp 版本不符
+yt-dlp를 바꿀 수 없습니다: {}	Can't replace yt-dlp: {}	yt-dlp を置き換えられません: {}	无法替换 yt-dlp：{}
+쿠키 파일을 읽을 수 없습니다: {}	Can't read the cookie file: {}	Cookie ファイルを読み取れません: {}	无法读取 Cookie 文件：{}
+영상 정보를 읽지 못했습니다	Couldn't read the video's details	動画の情報を読み取れませんでした	无法读取视频信息
+실시간	Live	ライブ	直播
+제목 없는 영상	Untitled video	無題の動画	无标题视频
+받는 중	Downloading	受信中	正在下载
+소리 받는 중	Downloading sound	音声を受信中	正在下载声音
+영상 받는 중	Downloading video	映像を受信中	正在下载视频
+{} 남음	{} left	残り {}	剩余 {}
+yt-dlp가 이유를 알리지 않고 끝났습니다	yt-dlp ended without giving a reason	yt-dlp が理由を示さずに終了しました	yt-dlp 未说明原因即结束
+받을 수 있는 형식이 없습니다. 다른 해상도나 최신 yt-dlp.exe로 시도하세요	No format can be downloaded. Try another resolution or the latest yt-dlp.exe	ダウンロードできる形式がありません。別の解像度か最新の yt-dlp.exe をお試しください	没有可下载的格式。请尝试其他分辨率或最新的 yt-dlp.exe
+지원하지 않는 링크입니다	This link isn't supported	対応していないリンクです	不支持该链接
+비공개 영상입니다	This video is private	非公開の動画です	这是私享视频
+로그인이 필요한 영상입니다. 쿠키 파일을 선택하고 다시 시도하세요	This video needs signing in. Choose a cookie file and try again	ログインが必要な動画です。Cookie ファイルを選んでもう一度お試しください	该视频需要登录。请选择 Cookie 文件后重试
+볼 수 없는 영상입니다	This video can't be watched	視聴できない動画です	该视频无法观看
+저장할 공간이 부족합니다	There isn't enough space	保存する空き容量が足りません	存储空间不足
+저장할 폴더를 만들 수 없습니다: {}	Can't create the folder to save to: {}	保存先のフォルダーを作成できません: {}	无法创建保存文件夹：{}
+취소했습니다	Canceled	キャンセルしました	已取消
+받은 파일을 찾을 수 없습니다	The downloaded file couldn't be found	ダウンロードしたファイルが見つかりません	找不到下载的文件
+영상과 소리를 합치지 못했습니다: {}	Couldn't join video and sound: {}	映像と音声を結合できませんでした: {}	无法合并视频和声音：{}
+트랙이 없습니다	There is no track	トラックがありません	没有轨道
+형식을 알 수 없습니다	Unknown format	形式が分かりません	未知格式
+{}초	{} s	{} 秒	{} 秒
+언어	Language	言語	语言
+설치 위치	Location	インストール先	安装位置
+초기 설정	First settings	初期設定	初始设置
+언어를 선택하세요	Choose your language	言語を選んでください	请选择语言
+설치 화면과 프로그램에 모두 적용됩니다. 나중에 설정에서 바꿀 수 있습니다.	Used for this setup and for the program. You can change it later in the settings.	セットアップとプログラムの両方に適用されます。後から設定で変更できます。	适用于安装界面和程序。以后可在设置中更改。
+설치할 위치를 고르세요	Choose where to install	インストール先を選んでください	请选择安装位置
+이미 설치되어 있습니다. 같은 위치에 설치하면 새 버전으로 바뀝니다.	Already installed. Installing to the same place replaces it with this version.	すでにインストールされています。同じ場所に入れると、このバージョンに置き換わります。	已安装。安装到同一位置将替换为此版本。
+관리자 권한 없이 이 계정에만 설치합니다.	Installs for this account only, without administrator rights.	管理者権限なしで、このアカウントだけにインストールします。	无需管理员权限，仅为此账户安装。
+바꾸기…	Change…	変更…	更改…
+설치할 폴더 선택	Choose the folder	インストールするフォルダーを選択	选择安装文件夹
+필요한 공간: 약 {} MB	Space needed: about {} MB	必要な容量: 約 {} MB	所需空间：约 {} MB
+바탕 화면에 바로 가기 만들기	Put a shortcut on the desktop	デスクトップにショートカットを作成	创建桌面快捷方式
+시작 메뉴에 추가	Add to the Start menu	スタートメニューに追加	添加到开始菜单
+프로젝트 파일(.frvm)을 CHARONOS로 열기	Open project files (.frvm) with CHARONOS	プロジェクトファイル (.frvm) を CHARONOS で開く	用 CHARONOS 打开项目文件 (.frvm)
+동영상의 연결 프로그램 목록에 추가	Offer CHARONOS under “Open with” for videos	動画の「プログラムから開く」に追加	添加到视频的“打开方式”列表
+기본 플레이어는 바뀌지 않습니다.	Your default player stays the same.	既定のプレーヤーは変わりません。	不会更改默认播放器。
+처음 설정을 골라 주세요	Choose how to start	最初の設定を選んでください	请选择初始设置
+모두 나중에 설정에서 바꿀 수 있습니다.	You can change all of this later in the settings.	すべて後から設定で変更できます。	以后都可以在设置中更改。
+설치하지 못했습니다	Couldn't install	インストールできませんでした	安装失败
+설치를 마쳤습니다	Installed	インストールが完了しました	安装完成
+이제 CHARONOS를 쓸 수 있습니다.	CHARONOS is ready to use.	CHARONOS を使う準備ができました。	CHARONOS 已可使用。
+지금 CHARONOS 실행	Start CHARONOS now	今すぐ CHARONOS を起動	立即运行 CHARONOS
+설치하고 있습니다	Installing	インストールしています	正在安装
+CHARONOS를 제거할까요?	Remove CHARONOS?	CHARONOS を削除しますか?	要卸载 CHARONOS 吗？
+프로젝트와 영상 파일은 지우지 않습니다.	Your projects and videos are not deleted.	プロジェクトと動画ファイルは削除しません。	不会删除项目和视频文件。
+설정과 최근 프로젝트 목록도 지우기	Also delete settings and recent projects	設定と最近のプロジェクト一覧も削除	同时删除设置和最近项目列表
+다시 설치할 생각이라면 꺼 두세요.	Leave this off if you want to install it again.	再インストールする場合はオフのままにしてください。	如打算重新安装，请保持关闭。
+제거하지 못했습니다	Couldn't remove it	削除できませんでした	卸载失败
+제거했습니다	Removed	削除しました	已卸载
+이 창을 닫아도 됩니다.	You can close this window.	このウィンドウを閉じてもかまいません。	可以关闭此窗口。
+제거하고 있습니다	Removing	削除しています	正在卸载
+완료	Done	完了	完成
+제거	Remove	削除	卸载
+파일을 확인하는 중…	Checking the files…	ファイルを確認中…	正在检查文件…
+프로그램을 제거하는 중…	Removing the program…	プログラムを削除中…	正在卸载程序…
+파일을 복사하는 중…	Copying files…	ファイルをコピー中…	正在复制文件…
+Windows에 등록하는 중…	Registering with Windows…	Windows に登録中…	正在注册到 Windows…
+설치 파일이 손상되었습니다. 다시 내려받으세요.	The setup file is damaged. Please download it again.	セットアップファイルが壊れています。もう一度ダウンロードしてください。	安装文件已损坏，请重新下载。
+이 폴더에 설치할 수 없습니다. 다른 폴더를 고르세요. ({})	Can't install to this folder. Choose another one. ({})	このフォルダーにはインストールできません。別のフォルダーを選んでください。({})	无法安装到此文件夹，请选择其他文件夹。({})
+프로그램은 복사했지만 Windows에 등록하지 못했습니다. {}	The program was copied but couldn't be registered with Windows. {}	プログラムはコピーしましたが、Windows に登録できませんでした。{}	程序已复制，但无法注册到 Windows。{}
+CHARONOS가 실행 중입니다. 닫은 뒤 다시 시도하세요.	CHARONOS is running. Close it and try again.	CHARONOS が実行中です。閉じてからもう一度お試しください。	CHARONOS 正在运行。请关闭后重试。
+화면을 열 수 없습니다. 그래픽 드라이버를 업데이트한 뒤 다시 실행하세요. CHARONOS에는 OpenGL 2.0 이상이 필요합니다.	The window can't be opened. Update your graphics driver and try again. CHARONOS needs OpenGL 2.0 or later.	画面を開けません。グラフィックスドライバーを更新してからもう一度起動してください。CHARONOS には OpenGL 2.0 以降が必要です。	无法打开窗口。请更新显卡驱动后重试。CHARONOS 需要 OpenGL 2.0 或更高版本。
+예기치 않은 문제로 CHARONOS를 닫습니다.	CHARONOS has to close because of an unexpected problem.	予期しない問題のため CHARONOS を終了します。	CHARONOS 因意外问题需要关闭。
