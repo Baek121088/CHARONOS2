@@ -57,6 +57,15 @@ pub enum FrameTimes {
 }
 
 impl FrameTimes {
+    /// Whether these are the times of the same clip.
+    pub fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Indexed(a), Self::Indexed(b)) => Arc::ptr_eq(a, b),
+            (Self::Regular(a), Self::Regular(b)) => a == b,
+            _ => false,
+        }
+    }
+
     pub fn time(&self, frame: u32) -> Tick {
         match self {
             Self::Indexed(times) => times[frame as usize],
@@ -576,6 +585,14 @@ fn decode_scaled(
         .video_frame(FrameRequest::full(time))
         .map_err(|error| error.to_string())?;
     let step = frame.width.max(frame.height).div_ceil(max_size).max(1) as usize;
+    if step == 1
+        && matches!(
+            &frame.data,
+            PixelData::Yuv8 { alpha: None, .. } | PixelData::Yuv16 { alpha: None, .. }
+        )
+    {
+        return Ok(opaque_image(&frame));
+    }
     if let Some(small) = shrink(&frame, step) {
         return Ok(opaque_image(&small));
     }

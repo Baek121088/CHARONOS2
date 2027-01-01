@@ -173,7 +173,7 @@ impl Gizmo {
     }
 
     fn paint(&self, painter: &Painter, sheet: &Sheet, locked: bool) {
-        let ink = if locked { MUTED } else { FOCUS };
+        let ink = if locked { MUTED } else { accent() };
         self.paint_frame(painter, sheet, ink);
         if locked {
             return;
@@ -368,27 +368,14 @@ impl Sheet<'_> {
                     let points = screen(points);
                     let pressures = annotation.pressure();
                     if !closed && pressures.len() == points.len() {
-                        for (&point, &force) in points.iter().zip(pressures) {
-                            shapes.push(egui::Shape::circle_filled(
-                                point,
-                                width * force / 2.0,
-                                color,
-                            ));
-                        }
-                        for (segment, forces) in points.windows(2).zip(pressures.windows(2)) {
-                            let normal =
-                                (segment[1] - segment[0]).normalized().rot90() * (width / 2.0);
-                            shapes.push(egui::Shape::convex_polygon(
-                                vec![
-                                    segment[0] + normal * forces[0],
-                                    segment[1] + normal * forces[1],
-                                    segment[1] - normal * forces[1],
-                                    segment[0] - normal * forces[0],
-                                ],
-                                color,
-                                Stroke::NONE,
-                            ));
-                        }
+                        pressure_path(
+                            &mut shapes,
+                            &points,
+                            pressures,
+                            width,
+                            color,
+                            painter.pixels_per_point(),
+                        );
                     } else {
                         let stroke = Stroke::new(width, color);
                         shapes.push(if closed {
@@ -458,6 +445,90 @@ impl Sheet<'_> {
             painter.extend(shapes);
         }
     }
+}
+
+// A continuous pressure ribbon avoids a separate translucent fringe at each sample.
+fn pressure_path(
+    out: &mut Vec<egui::Shape>,
+    points: &[Pos2],
+    forces: &[f32],
+    width: f32,
+    color: Color32,
+    density: f32,
+) {
+    let mut samples: Vec<_> = points
+        .iter()
+        .copied()
+        .zip(forces.iter().map(|v| v * width * 0.5))
+        .collect();
+    samples.dedup_by(|a, b| a.0.distance_sq(b.0) < 1e-6);
+    if samples.is_empty() {
+        return;
+    }
+    // Smooth pressure and position together, retaining the original endpoints.
+    if samples.len() > 2 {
+        let mut rounded = Vec::with_capacity(samples.len() * 2);
+        rounded.push(samples[0]);
+        for pair in samples.windows(2) {
+            let [(a, ra), (b, rb)] = [pair[0], pair[1]];
+            for t in [0.25, 0.75] {
+                rounded.push((a.lerp(b, t), ra + (rb - ra) * t));
+            }
+        }
+        rounded.push(*samples.last().unwrap());
+        samples = rounded;
+    }
+    let mut mesh = egui::Mesh::default();
+    let mut prior = 0;
+    let aa = crate::visual::STROKE_FEATHER_PX / density;
+    for (i, &(p, r)) in samples.iter().enumerate() {
+        let prev = samples[i.saturating_sub(1)].0;
+        let next = samples[(i + 1).min(samples.len() - 1)].0;
+        let dir = (next - prev).normalized();
+        let n = dir.rot90();
+        let inside = (r - aa * 0.5).max(0.);
+        let outside = inside + aa;
+        let ink = color.gamma_multiply((r * 2. / aa).min(1.));
+        let base = mesh.vertices.len() as u32;
+        for (d, c) in [
+            (-outside, Color32::TRANSPARENT),
+            (-inside, ink),
+            (inside, ink),
+            (outside, Color32::TRANSPARENT),
+        ] {
+            mesh.colored_vertex(p + n * d, c);
+        }
+        if i > 0 {
+            for j in 0..3 {
+                mesh.add_triangle(prior + j, prior + j + 1, base + j);
+                mesh.add_triangle(base + j, prior + j + 1, base + j + 1);
+            }
+        }
+        prior = base;
+        if i == 0 || i + 1 == samples.len() {
+            if samples.len() == 1 {
+                out.push(egui::Shape::circle_filled(p, r, color));
+                return;
+            }
+            let tangent = if i == 0 { -dir } else { dir };
+            let center = mesh.vertices.len() as u32;
+            mesh.colored_vertex(p, ink);
+            let count = (outside * density * 2.).ceil().clamp(8., 96.) as u32;
+            for j in 0..=count {
+                let (sn, cs) = (std::f32::consts::PI * j as f32 / count as f32).sin_cos();
+                let v = n * cs + tangent * sn;
+                let k = mesh.vertices.len() as u32;
+                mesh.colored_vertex(p + v * inside, ink);
+                mesh.colored_vertex(p + v * outside, Color32::TRANSPARENT);
+                if j > 0 {
+                    mesh.add_triangle(center, k - 2, k);
+                    mesh.add_triangle(k - 2, k - 1, k);
+                    mesh.add_triangle(k, k - 1, k + 1);
+                }
+            }
+        }
+    }
+    out.push(egui::Shape::mesh(mesh));
 }
 
 impl Canvas {
@@ -749,6 +820,10 @@ impl Canvas {
         project.commit(video, frame, before);
     }
 
+    pub fn has_selection(&self) -> bool {
+        !self.selected.is_empty()
+    }
+
     pub fn delete_selected(&mut self, project: &mut Project, video: &Path, frame: u32) {
         self.finish_styling(project);
         let selected = std::mem::take(&mut self.selected);
@@ -861,7 +936,7 @@ impl Canvas {
             let frame = Gizmo::new(annotation, sheet, &painter);
             if selected.len() > 1 {
                 if let Some(frame) = frame {
-                    frame.paint_frame(&painter, sheet, FOCUS);
+                    frame.paint_frame(&painter, sheet, accent());
                 }
             } else {
                 gizmo = frame;
@@ -1453,7 +1528,7 @@ impl Canvas {
                 } else {
                     SELECTED
                 },
-                Stroke::new(1.1_f32, FOCUS.gamma_multiply(0.57)),
+                Stroke::new(1.1_f32, accent().gamma_multiply(0.57)),
                 egui::StrokeKind::Inside,
             )),
         );
@@ -1840,7 +1915,7 @@ fn text_toolbar(
                         let face = if done.hovered() || done.has_focus() {
                             STRONG
                         } else {
-                            FOCUS
+                            accent()
                         };
                         fill(ui.painter(), done.rect, 4, face);
                         outline(ui.painter(), done.rect, 4, VIEWER);
@@ -1915,10 +1990,10 @@ fn paint_around(painter: &Painter, path: &[Pos2], style: SelectStyle) {
     if area.size().max_elem() < CLICK {
         return;
     }
-    let (under, ink) = (Color32::from_black_alpha(130), FOCUS);
+    let (under, ink) = (Color32::from_black_alpha(130), accent());
     match style {
         SelectStyle::Box => {
-            fill(painter, area, 0, FOCUS.gamma_multiply(0.14));
+            fill(painter, area, 0, accent().gamma_multiply(0.14));
             outline(painter, area.expand(1.0), 0, under);
             outline(painter, area, 0, ink);
         }
@@ -1940,4 +2015,36 @@ fn add(project: &mut Project, video: &Path, frame: u32, new: Annotation) {
     let mut drawings = project.key(video, frame).unwrap_or_default();
     drawings.push(new);
     project.set(video, frame, Some(drawings));
+}
+
+#[cfg(test)]
+mod pressure_tests {
+    use super::*;
+    use eframe::egui::pos2;
+
+    #[test]
+    fn pressure_ribbon_has_continuous_antialiased_edges() {
+        for scale in [1., 1.25, 2.] {
+            let mut out = Vec::new();
+            let points = [pos2(0., 0.), pos2(6., 3.), pos2(6., 3.), pos2(12., -1.)];
+            pressure_path(
+                &mut out,
+                &points,
+                &[0.1, 1., 1., 0.6],
+                4.,
+                Color32::WHITE,
+                scale,
+            );
+            let [egui::Shape::Mesh(m)] = out.as_slice() else {
+                panic!("expected a single ribbon")
+            };
+            assert!(m.is_valid() && m.vertices.iter().all(|v| v.pos.is_finite()));
+            let edge = &m.vertices[..4];
+            assert_eq!(edge[0].color.a(), 0);
+            assert_eq!(edge[3].color.a(), 0);
+            assert!((1..255).contains(&edge[1].color.a()));
+            assert!((edge[0].pos.distance(edge[1].pos) * scale - 1.25).abs() < 0.01);
+            assert!(m.vertices.iter().any(|v| v.color == Color32::WHITE));
+        }
+    }
 }

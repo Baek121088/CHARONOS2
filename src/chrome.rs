@@ -88,20 +88,39 @@ struct Hold(Option<egui::Vec2>);
 /// With `snaps`, the window fills the screen when it is dropped at the top.
 pub fn move_window(ctx: &Context, drag: &egui::Response, area: Rect, maximized: bool, snaps: bool) {
     let id = drag.id.with("hold");
-    let Some(cursor) = crate::dock::desktop_cursor() else {
+    // A driver can deliver client touch events even on a Windows caption.
+    // Its contact position is independent of the desktop mouse cursor.
+    let touch = ctx.input(|input| input.any_touches());
+    let scale = ctx.pixels_per_point();
+    let cursor = if touch {
+        ctx.input(|input| {
+            let local = input.pointer.interact_pos()?;
+            Some((input.viewport().inner_rect?.min + local.to_vec2()) * scale)
+        })
+    } else {
+        crate::dock::desktop_cursor()
+    };
+    let Some(cursor) = cursor else {
         if drag.drag_started_by(PointerButton::Primary) {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
         return;
     };
-    let scale = ctx.pixels_per_point();
     if drag.drag_started_by(PointerButton::Primary) {
         let corner = ctx.input(|input| input.viewport().outer_rect.map(|rect| rect.min));
         let hold = if maximized {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
             Some(Hold(None))
         } else {
-            corner.map(|corner| Hold(Some(cursor - corner * scale)))
+            corner.map(|corner| {
+                let moved = ctx.input(|i| {
+                    i.pointer
+                        .interact_pos()
+                        .zip(i.pointer.press_origin())
+                        .map_or(egui::Vec2::ZERO, |(at, origin)| at - origin)
+                });
+                Hold(Some(cursor - (corner * scale + moved * scale)))
+            })
         };
         if let Some(hold) = hold {
             ctx.data_mut(|data| data.insert_temp(id, hold));
@@ -115,6 +134,15 @@ pub fn move_window(ctx: &Context, drag: &egui::Response, area: Rect, maximized: 
         if snaps && drag.drag_stopped() && hold.is_some() && cursor.y <= 1.0 {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
         }
+        return;
+    }
+    if touch
+        && !ctx.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::Touch { .. }))
+        })
+    {
         return;
     }
     ctx.request_repaint();
@@ -162,7 +190,7 @@ pub fn show(
     painter.circle_stroke(
         pos2(area.left() + 23.0, area.top() + 21.0),
         5.6,
-        Stroke::new(1.9_f32, FOCUS),
+        Stroke::new(1.9_f32, accent()),
     );
     painter.circle_filled(pos2(area.left() + 27.0, area.top() + 17.0), 2.8, RAISED);
     painter.text(
@@ -306,6 +334,15 @@ pub fn show(
         }
     });
 
+    // The update icon, pin and three window buttons remain client controls.
+    crate::window::set_caption(
+        bar,
+        area.with_min_x(area.left() + 145.0)
+            .with_max_x(area.left() + right + 2.0),
+        area.right() - 199.0,
+        ctx.pixels_per_point(),
+    );
+
     let mut title_job = egui::text::LayoutJob::simple_singleline(
         title_text.to_owned(),
         FontId::proportional(12.0),
@@ -343,10 +380,10 @@ pub fn show(
     pin.widget_info(|| egui::WidgetInfo::selected(kind, true, state.pinned, tr("맨 위에 고정")));
     let lit = pin.hovered() || pin.has_focus();
     if state.pinned || lit {
-        let ink = if state.pinned { FOCUS_FILL } else { RAISED };
+        let ink = if state.pinned { accent_fill() } else { RAISED };
         fill(&painter, rect, 6, ink);
     }
-    let ink = if state.pinned { FOCUS } else { TEXT };
+    let ink = if state.pinned { accent() } else { TEXT };
     let icon = include_str!("../assets/pin.svg");
     crate::library::paint_svg(&ctx, &painter, rect.center(), icon, 17.0, ink);
     if pin.clicked() {
@@ -439,6 +476,7 @@ fn window_items(ui: &mut Ui, dock: &mut Dock) {
         Panel::Tools,
         Panel::Viewer,
         Panel::Timeline,
+        Panel::Deck,
     ] {
         let position = dock.place(panel);
         let visible = position != Place::Hidden;
@@ -480,7 +518,7 @@ fn window_items(ui: &mut Ui, dock: &mut Dock) {
             STRONG,
         );
         let left = place.left_center() + vec2(10.0, 0.0);
-        label(painter, left, position.title(), 12.0, FOCUS);
+        label(painter, left, position.title(), 12.0, accent());
         let ink = if detach.hovered() { STRONG } else { TEXT };
         let turn = if position == Place::Floating {
             -1.0
@@ -507,6 +545,18 @@ fn window_items(ui: &mut Ui, dock: &mut Dock) {
             ui.memory_mut(|memory| memory.close_popup());
         }
         if expanded == Some(panel) {
+            if panel == Panel::Deck
+                && ui
+                    .add_sized(
+                        vec2(wide, 23.),
+                        egui::Button::new(Place::UnderMedia.title())
+                            .selected(position == Place::UnderMedia),
+                    )
+                    .clicked()
+            {
+                dock.set(panel, Place::UnderMedia);
+                ui.memory_mut(|m| m.close_popup());
+            }
             for places in Place::OPTIONS.chunks(3) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;

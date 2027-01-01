@@ -19,8 +19,6 @@ pub struct Timeline {
     pub frame: u32,
     pub playing: bool,
     pub repeat: bool,
-    /// Whether a newly opened video repeats.
-    pub repeats: bool,
     pub last_frame: u32,
     pub fps: f64,
     /// The range or one of its handles is being dragged.
@@ -30,6 +28,9 @@ pub struct Timeline {
     range_drag: Option<(u32, u32, f32)>,
     pub(crate) selection: Option<(u32, u32)>,
     select_from: Option<u32>,
+    pub compact: bool,
+    pub classic: bool,
+    handle: Option<(usize, u32, u32, u32)>,
 }
 
 impl Default for Timeline {
@@ -37,8 +38,7 @@ impl Default for Timeline {
         Self {
             frame: 0,
             playing: false,
-            repeat: false,
-            repeats: false,
+            repeat: true,
             last_frame: 0,
             fps: 24.0,
             adjusting: false,
@@ -47,6 +47,9 @@ impl Default for Timeline {
             range_drag: None,
             selection: None,
             select_from: None,
+            compact: false,
+            classic: false,
+            handle: None,
         }
     }
 }
@@ -55,13 +58,13 @@ impl Timeline {
     pub fn load(&mut self, last_frame: u32, fps: f64) {
         self.frame = 0;
         self.playing = false;
-        self.repeat = self.repeats;
         self.start = 0;
         self.end = last_frame;
         self.last_frame = last_frame;
         self.fps = fps;
         self.adjusting = false;
         self.range_drag = None;
+        self.handle = None;
         self.selection = None;
         self.select_from = None;
     }
@@ -76,7 +79,7 @@ impl Timeline {
     /// An empty one that remembers whether videos begin repeating.
     pub fn repeating(repeats: bool) -> Self {
         Self {
-            repeats,
+            repeat: repeats,
             ..Self::default()
         }
     }
@@ -161,12 +164,77 @@ impl Timeline {
         let painter = ui.painter();
         fill(painter, area, 0, WINDOW);
         line(painter, area.left_top(), area.right_top(), BORDER);
+        if self.compact {
+            let y = area.center().y;
+            let rect = Rect::from_min_max(
+                pos2(area.left() + 13., y - 17.),
+                pos2(area.right() - 218., y + 17.),
+            );
+            self.ruler(ui, rect, marks, modes);
+            mono(
+                ui.painter(),
+                pos2(area.right() - 179., y),
+                Align2::CENTER_CENTER,
+                format!("{:.2} fps", self.fps),
+                10.5,
+                MUTED,
+            );
+            for (i, (action, on, title)) in [
+                (
+                    Transport::Play,
+                    self.playing,
+                    if self.playing {
+                        tr("일시정지")
+                    } else {
+                        tr("재생")
+                    },
+                ),
+                (Transport::Repeat, self.repeat, tr("구간 반복")),
+                (Transport::Viewer, modes.viewer, tr("뷰어 모드")),
+                (Transport::Full, modes.full, tr("전체화면")),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if action == Transport::Viewer && modes.full {
+                    continue;
+                }
+                let hit = Rect::from_center_size(
+                    pos2(area.right() - 123. + 29. * i as f32, y),
+                    egui_size(26., 27.),
+                );
+                if transport_control(ui, hit, action, on, title).clicked() {
+                    match action {
+                        Transport::Full => modes.full = !modes.full,
+                        Transport::Viewer => modes.viewer = !modes.viewer,
+                        _ => self.activate(action),
+                    }
+                }
+            }
+            return;
+        }
         let side_controls = area.width() >= 465.0;
         let ruler_width = area.width() - if side_controls { 235.0 } else { 28.0 };
-        let room_for_range = ruler_width >= 123.0 && area.height() >= 89.0;
-        let ruler_height =
-            (area.height() - if side_controls { 47.0 } else { 70.0 }).clamp(24.0, 66.0);
-        let ruler = inset(area, (14.0, 13.0), (ruler_width.max(26.0), ruler_height));
+        let room_for_range = ruler_width >= 123.0
+            && area.height()
+                >= if self.classic && side_controls {
+                    70.
+                } else {
+                    89.
+                };
+        let reserved = match (side_controls, room_for_range) {
+            (true, true) if self.classic => 35.,
+            (true, true) => 47.0,
+            (true, false) => 20.0,
+            (false, true) => 76.0,
+            (false, false) => 49.0,
+        };
+        let ruler_height = (area.height() - reserved).max(12.0);
+        let ruler = inset(
+            area,
+            (14.0, if self.classic { 6. } else { 13.0 }),
+            (ruler_width.max(26.0), ruler_height),
+        );
         if room_for_range {
             self.range(
                 ui,
@@ -179,7 +247,10 @@ impl Timeline {
         }
         self.ruler(ui, ruler, marks, modes);
         let controls = if side_controls {
-            inset(area, (ruler.width() + 23.0, 36.0), (198.0, 70.0))
+            let left = ruler.right() + 9.0;
+            let bottom = area.bottom() - 7.0;
+            let top = (ruler.center().y - 14.5).min(bottom - 55.0);
+            Rect::from_min_max(pos2(left, top), pos2(left + 198.0, bottom))
         } else {
             Rect::from_min_size(
                 pos2(
@@ -207,13 +278,56 @@ impl Timeline {
         };
         let pointer = ui.interact(rect, ui.id().with("time slider"), Sense::click_and_drag());
         let shift = ui.input(|input| input.modifiers.shift);
+        let frame_here = |x| start + frame_at(axis, x, span);
+        let handles = |(a, b): (u32, u32)| {
+            let l = x_at(a.clamp(start, start + span));
+            let r = x_at(b.clamp(start, start + span));
+            let mid =
+                ((l + r) * 0.5).clamp(rect.left() + 30., rect.right().max(rect.left() + 60.) - 30.);
+            let make = |x, w| Rect::from_center_size(pos2(x, rect.center().y), egui_size(w, 18.));
+            [
+                make(l.min(mid - 20.), 16.),
+                make(mid, 22.),
+                make(r.max(mid + 20.), 16.),
+            ]
+        };
+        let selected = self
+            .selection
+            .filter(|&(a, b)| b >= start && a <= start + span && rect.width() >= 64.);
+        if pointer.drag_started()
+            && !shift
+            && let Some((a, b)) = selected
+            && let Some(at) = ui.input(|i| i.pointer.press_origin())
+            && let Some(which) = handles((a, b)).iter().position(|r| r.contains(at))
+        {
+            self.handle = Some((which, a.max(start), b.min(start + span), frame_here(at.x)));
+            self.playing = false;
+        }
         if pointer.drag_started() && shift {
             self.select_from = ui
                 .input(|input| input.pointer.press_origin())
                 .map(|pos| start + frame_at(axis, pos.x, span));
             self.playing = false;
         }
-        if let Some(anchor) = self.select_from {
+        if let Some((which, a, b, origin)) = self.handle {
+            if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                let delta = i64::from(frame_here(pos.x)) - i64::from(origin);
+                let shift = |v: u32| {
+                    (i64::from(v) + delta).clamp(start as i64, (start + span) as i64) as u32
+                };
+                self.selection = Some(match which {
+                    0 => (shift(a).min(b), b),
+                    2 => (a, shift(b).max(a)),
+                    _ => {
+                        let left = shift(a).min(start + span - (b - a));
+                        (left, left + (b - a))
+                    }
+                });
+            }
+            if !pointer.dragged() {
+                self.handle = None;
+            }
+        } else if let Some(anchor) = self.select_from {
             if let Some(pos) = ui.input(|input| input.pointer.interact_pos()) {
                 let frame = start + frame_at(axis, pos.x, span);
                 self.selection = Some((anchor.min(frame), anchor.max(frame)));
@@ -225,7 +339,9 @@ impl Timeline {
             && let Some(pos) = pointer.interact_pointer_pos()
         {
             let frame = start + frame_at(axis, pos.x, span);
-            if shift {
+            if !shift && selected.is_some_and(|s| handles(s).iter().any(|h| h.contains(pos))) {
+                // A tap on a handle keeps the selection.
+            } else if shift {
                 self.selection = Some((self.frame.min(frame), self.frame.max(frame)));
                 self.playing = false;
             } else {
@@ -235,7 +351,12 @@ impl Timeline {
         }
 
         let painter = ui.painter().with_clip_rect(rect);
-        fill(&painter, rect, 4, VIEWER);
+        fill(
+            &painter,
+            rect,
+            4,
+            if self.classic { WINDOW } else { VIEWER },
+        );
         if let Some((first, last)) = self
             .selection
             .filter(|&(first, last)| first <= self.end && last >= start)
@@ -244,113 +365,243 @@ impl Timeline {
                 pos2(x_at(first.max(start)) - 2.0, rect.top() + 2.0),
                 pos2(x_at(last.min(self.end)) + 2.0, rect.bottom() - 2.0),
             );
-            fill(&painter, band, 2, FOCUS_FILL);
+            fill(&painter, band, 2, accent_fill());
         }
-        let tick_end = rect.bottom() - 5.0;
-        let mark_bottom = tick_end - 1.0;
-        let playhead = x_at(self.frame);
-        let major = tick_interval(span, axis.width(), label_width + 8.0);
-        let minor = tick_interval(span, axis.width(), 6.0).min(major);
-        if let Some(first) = first_tick(self.start, minor) {
-            for frame in (first..=self.end).step_by(minor as usize) {
-                if frame % major != 0 {
+        if self.classic {
+            // Charonos 1: 7px rail, white cursor, red ticks below and flags above.
+            use eframe::egui::{Color32, Shape, Stroke};
+            let y = rect.center().y + 4.;
+            let x = x_at(self.frame);
+            fill(
+                &painter,
+                Rect::from_center_size(pos2(axis.center().x, y), egui_size(axis.width(), 7.)),
+                2,
+                Color32::from_rgb(42, 41, 39),
+            );
+            for &f in marks
+                .bookmarks
+                .iter()
+                .filter(|&&f| f >= start && f <= start + span)
+            {
+                let x = x_at(f);
+                painter.add(Shape::convex_polygon(
+                    vec![
+                        pos2(x - 3.5, y - 10.),
+                        pos2(x + 3.5, y - 10.),
+                        pos2(x, y - 5.),
+                    ],
+                    TEXT,
+                    Stroke::NONE,
+                ));
+            }
+            for (frames, ink) in [(marks.notes, SAND), (marks.annotations, ROSE)] {
+                for &f in frames.iter().filter(|&&f| f >= start && f <= start + span) {
+                    fill(
+                        &painter,
+                        Rect::from_center_size(pos2(x_at(f), y + 8.), egui_size(2., 4.)),
+                        0,
+                        ink,
+                    );
+                }
+            }
+            fill(
+                &painter,
+                Rect::from_center_size(pos2(x, y), egui_size(3., 15.)),
+                2,
+                STRONG,
+            );
+            mono(
+                &painter,
+                pos2(x, (y - 17.).max(rect.top() + 7.)),
+                Align2::CENTER_CENTER,
+                self.frame,
+                12.,
+                if marks.annotations.contains(&self.frame) {
+                    Color32::from_rgb(166, 220, 181)
+                } else {
+                    STRONG
+                },
+            );
+        } else if self.compact {
+            let x = x_at(self.frame);
+            let y = rect.bottom() - 7.;
+            let rail = |l, r| Rect::from_min_max(pos2(l, y - 3.), pos2(r, y + 3.));
+            fill(&painter, rail(axis.left(), axis.right()), 3, SELECTED);
+            fill(&painter, rail(axis.left(), x), 3, accent_fill());
+            for (points, color) in [
+                (marks.notes, SAND),
+                (marks.bookmarks, accent()),
+                (marks.annotations, ROSE),
+            ] {
+                for &frame in points.iter().filter(|&&f| f >= start && f <= start + span) {
                     let x = x_at(frame);
-                    line(&painter, pos2(x, tick_end - 8.0), pos2(x, tick_end), BORDER);
+                    line(&painter, pos2(x, y - 4.), pos2(x, y + 4.), color);
+                }
+            }
+            fill(
+                &painter,
+                Rect::from_center_size(pos2(x, y), egui_size(3., 13.)),
+                2,
+                accent(),
+            );
+            mono(
+                &painter,
+                pos2(x, rect.top() + 9.),
+                Align2::CENTER_CENTER,
+                self.frame,
+                11.,
+                STRONG,
+            );
+        } else {
+            let tick_end = rect.bottom() - 5.0;
+            let mark_bottom = tick_end - 1.0;
+            let major_height = (rect.height() * 0.42).clamp(8.0, (rect.height() - 24.0).max(8.0));
+            let playhead = x_at(self.frame);
+            let major = tick_interval(span, axis.width(), label_width + 8.0);
+            let minor = tick_interval(span, axis.width(), 6.0).min(major);
+            if let Some(first) = first_tick(self.start, minor) {
+                for frame in (first..=self.end).step_by(minor as usize) {
+                    if frame % major != 0 {
+                        let x = x_at(frame);
+                        line(
+                            &painter,
+                            pos2(x, tick_end - major_height * 0.45),
+                            pos2(x, tick_end),
+                            BORDER,
+                        );
+                    }
+                }
+            }
+            let mut last_label_x = f32::NEG_INFINITY;
+            let interior = first_tick(self.start, major)
+                .into_iter()
+                .flat_map(|first| (first..=self.end).step_by(major as usize))
+                .filter(|&frame| frame > self.start && frame < self.end);
+            for frame in std::iter::once(self.start)
+                .chain(interior)
+                .chain((span > 0).then_some(self.end))
+            {
+                let x = x_at(frame);
+                line(
+                    &painter,
+                    pos2(x, tick_end - major_height),
+                    pos2(x, tick_end),
+                    MUTED.gamma_multiply(0.58),
+                );
+                let clear_of_end =
+                    frame == self.start || frame == self.end || (x_at(self.end) - x >= label_width);
+                if clear_of_end
+                    && (x - last_label_x >= label_width)
+                    && (x - playhead).abs() >= label_width
+                {
+                    mono(
+                        &painter,
+                        pos2(x, rect.top() + 10.0),
+                        Align2::CENTER_CENTER,
+                        frame,
+                        10.5,
+                        MUTED,
+                    );
+                    last_label_x = x;
+                }
+            }
+            for &frame in marks
+                .notes
+                .iter()
+                .filter(|&&frame| (self.start..=self.end).contains(&frame))
+            {
+                let x = x_at(frame);
+                line(&painter, pos2(x, tick_end - 7.0), pos2(x, tick_end), SAND);
+            }
+            for &frame in marks
+                .annotations
+                .iter()
+                .filter(|&&frame| (self.start..=self.end).contains(&frame))
+            {
+                let x = x_at(frame);
+                painter.line_segment(
+                    [pos2(x, rect.top() + 18.0), pos2(x, mark_bottom)],
+                    eframe::egui::Stroke::new(1.35_f32, ROSE),
+                );
+            }
+
+            for &frame in marks
+                .bookmarks
+                .iter()
+                .filter(|&&frame| (self.start..=self.end).contains(&frame))
+            {
+                let x = x_at(frame);
+                let y = rect.top() + 25.0;
+                painter.add(eframe::egui::Shape::convex_polygon(
+                    vec![
+                        pos2(x, y - 4.0),
+                        pos2(x + 4.0, y),
+                        pos2(x, y + 4.0),
+                        pos2(x - 4.0, y),
+                    ],
+                    accent(),
+                    eframe::egui::Stroke::NONE,
+                ));
+            }
+
+            line(
+                &painter,
+                pos2(playhead, rect.top() + 12.0),
+                pos2(playhead, tick_end + 2.0),
+                accent(),
+            );
+            let tag = Rect::from_center_size(
+                pos2(playhead, rect.top() + 10.0),
+                egui_size(label_width, 16.0),
+            );
+            fill(&painter, tag, 4, accent());
+            mono(
+                &painter,
+                tag.center(),
+                Align2::CENTER_CENTER,
+                self.frame,
+                10.5,
+                VIEWER,
+            );
+            outline(&painter, rect, 4, BORDER);
+        }
+        if let Some(pair) = self
+            .selection
+            .filter(|&(a, b)| b >= start && a <= start + span && rect.width() >= 64.)
+        {
+            for (i, hit) in handles(pair).into_iter().enumerate() {
+                let hot = pointer.hover_pos().is_some_and(|p| hit.contains(p))
+                    || self.handle.is_some_and(|h| h.0 == i);
+                if hot {
+                    ui.ctx().set_cursor_icon(if i == 1 {
+                        eframe::egui::CursorIcon::Grab
+                    } else {
+                        eframe::egui::CursorIcon::ResizeHorizontal
+                    });
+                }
+                let pill = hit.shrink(1.);
+                fill(
+                    &painter,
+                    pill,
+                    8,
+                    if hot { accent() } else { chosen_fill() },
+                );
+                for sign in [-1., 1.] {
+                    if (i == 0 && sign > 0.) || (i == 2 && sign < 0.) {
+                        continue;
+                    }
+                    let c = hit.center() + egui_size(sign * if i == 1 { 4. } else { 0. }, 0.);
+                    painter.add(eframe::egui::Shape::line(
+                        vec![
+                            c + egui_size(-1.5 * sign, -3.5),
+                            c + egui_size(1.8 * sign, 0.),
+                            c + egui_size(-1.5 * sign, 3.5),
+                        ],
+                        eframe::egui::Stroke::new(1.5_f32, if hot { VIEWER } else { STRONG }),
+                    ));
                 }
             }
         }
-        let mut last_label_x = f32::NEG_INFINITY;
-        let interior = first_tick(self.start, major)
-            .into_iter()
-            .flat_map(|first| (first..=self.end).step_by(major as usize))
-            .filter(|&frame| frame > self.start && frame < self.end);
-        for frame in std::iter::once(self.start)
-            .chain(interior)
-            .chain((span > 0).then_some(self.end))
-        {
-            let x = x_at(frame);
-            line(
-                &painter,
-                pos2(x, tick_end - 18.0),
-                pos2(x, tick_end),
-                MUTED.gamma_multiply(0.58),
-            );
-            let clear_of_end =
-                frame == self.start || frame == self.end || (x_at(self.end) - x >= label_width);
-            if clear_of_end
-                && (x - last_label_x >= label_width)
-                && (x - playhead).abs() >= label_width
-            {
-                mono(
-                    &painter,
-                    pos2(x, rect.top() + 10.0),
-                    Align2::CENTER_CENTER,
-                    frame,
-                    10.5,
-                    MUTED,
-                );
-                last_label_x = x;
-            }
-        }
-        for &frame in marks
-            .notes
-            .iter()
-            .filter(|&&frame| (self.start..=self.end).contains(&frame))
-        {
-            let x = x_at(frame);
-            line(&painter, pos2(x, tick_end - 7.0), pos2(x, tick_end), SAND);
-        }
-        for &frame in marks
-            .annotations
-            .iter()
-            .filter(|&&frame| (self.start..=self.end).contains(&frame))
-        {
-            let x = x_at(frame);
-            painter.line_segment(
-                [pos2(x, rect.top() + 18.0), pos2(x, mark_bottom)],
-                eframe::egui::Stroke::new(1.35_f32, ROSE),
-            );
-        }
-
-        for &frame in marks
-            .bookmarks
-            .iter()
-            .filter(|&&frame| (self.start..=self.end).contains(&frame))
-        {
-            let x = x_at(frame);
-            let y = rect.top() + 25.0;
-            painter.add(eframe::egui::Shape::convex_polygon(
-                vec![
-                    pos2(x, y - 4.0),
-                    pos2(x + 4.0, y),
-                    pos2(x, y + 4.0),
-                    pos2(x - 4.0, y),
-                ],
-                FOCUS,
-                eframe::egui::Stroke::NONE,
-            ));
-        }
-
-        line(
-            &painter,
-            pos2(playhead, rect.top() + 12.0),
-            pos2(playhead, tick_end + 2.0),
-            FOCUS,
-        );
-        let tag = Rect::from_center_size(
-            pos2(playhead, rect.top() + 10.0),
-            egui_size(label_width, 16.0),
-        );
-        fill(&painter, tag, 4, FOCUS);
-        mono(
-            &painter,
-            tag.center(),
-            Align2::CENTER_CENTER,
-            self.frame,
-            10.5,
-            VIEWER,
-        );
-        outline(&painter, rect, 4, BORDER);
         let popup = ui.id().with("timeline context");
         let trigger = menu::secondary_at(ui, rect);
         if let Some(at) = trigger {
@@ -502,13 +753,10 @@ impl Timeline {
         let left = frame_x(bar, self.start, self.last_frame);
         let right = frame_x(bar, self.end, self.last_frame);
         let band = Rect::from_min_max(pos2(left, bar.top() + 1.0), pos2(right, bar.bottom() - 1.0));
-        fill(painter, band, 3, FOCUS_FILL);
-        if self.repeat && band.width() >= 5.0 {
-            outline(painter, band, 3, FOCUS);
-        }
+        fill(painter, band, 3, accent_fill());
         for x in [left, right] {
             let cap = Rect::from_center_size(pos2(x, bar.center().y), egui_size(4.0, 13.0));
-            fill(painter, cap, 1, FOCUS);
+            fill(painter, cap, 1, accent());
         }
         if band.width() >= field * 2.0 + 16.0 {
             mono(
@@ -558,7 +806,7 @@ impl Timeline {
             Align2::CENTER_CENTER,
             self.frame,
             12.0,
-            FOCUS,
+            accent(),
         );
         line(
             &painter,
@@ -610,7 +858,7 @@ impl Timeline {
             } else {
                 inset(
                     area,
-                    (47.0 + (2.0 + index) * pitch, 47.0),
+                    (47.0 + (2.0 + index) * pitch, area.height() - 23.0),
                     (pitch - 2.0, 23.0),
                 )
             }
@@ -650,7 +898,7 @@ impl Timeline {
                 )
             } else {
                 (
-                    pos2(area.left() + 5.0, area.top() + 58.5),
+                    pos2(area.left() + 5.0, area.bottom() - 11.5),
                     Align2::LEFT_CENTER,
                 )
             };
@@ -735,15 +983,15 @@ fn transport_control(
     let painter = ui.painter();
     let lit = response.hovered() || response.has_focus();
     if repeat && (active || lit) {
-        fill(painter, rect, 4, if active { FOCUS } else { RAISED });
+        fill(painter, rect, 4, if active { accent() } else { RAISED });
         if response.has_focus() {
-            outline(painter, rect, 4, if active { STRONG } else { FOCUS });
+            outline(painter, rect, 4, if active { STRONG } else { accent() });
         }
     }
     let color = if repeat && active {
         VIEWER
     } else if lit || active {
-        FOCUS
+        accent()
     } else if matches!(
         icon,
         Transport::Repeat | Transport::Viewer | Transport::Full
@@ -810,15 +1058,14 @@ fn transport_control(
             crate::library::paint_svg(ui.ctx(), painter, rect.center(), icon, 18.0, color);
         }
         Transport::Full => {
-            // Corners point outwards, and inwards to come back.
-            let (corner, arm) = if active { (2.4, 6.4) } else { (6.0, 2.2) };
-            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                draw(&[
-                    (x * arm, y * corner),
-                    (x * corner, y * corner),
-                    (x * corner, y * arm),
-                ]);
-            }
+            crate::library::paint_svg(
+                ui.ctx(),
+                painter,
+                rect.center(),
+                include_str!("../assets/deck/maximize.svg"),
+                16.,
+                color,
+            );
         }
     }
     response

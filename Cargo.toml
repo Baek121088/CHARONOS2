@@ -1,6 +1,6 @@
 [package]
 name = "charonos-prototype"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
@@ -33,5 +33,5 @@ filmcraft-time = { git = "https://github.com/storytold/filmcraft", rev = "d38888
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell"] }
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Networking_WinHttp", "Win32_Security", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 filmcraft-platform = { git = "https://github.com/storytold/filmcraft", rev = "d38888bbac7c28559a08272ecd4b76c45450f92f" }

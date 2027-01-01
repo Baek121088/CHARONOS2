@@ -71,9 +71,6 @@ Shift를 누르면 선택에 더하거나 뺍니다	Hold Shift to add to or remo
 저장	Save	保存	保存
 메모 삭제	Delete note	メモを削除	删除备注
 영상을 불러오는 중	Loading video	動画を読み込み中	正在加载视频
-첫 영상을 추가하세요	Add your first video	最初の動画を追加してください	添加第一个视频
-파일을 여기로 끌어다 놓아도 됩니다	You can also drop files here	ここにファイルをドロップすることもできます	也可以把文件拖放到这里
-영상 추가	Add video	動画を追加	添加视频
 화면 맞추기	Fit to view	画面に合わせる	适应画面
 일시정지	Pause	一時停止	暂停
 재생	Play	再生	播放
@@ -321,6 +318,8 @@ GitHub 요청 한도를 넘었습니다. 잠시 뒤 다시 시도하세요	Too m
 개		枚	张
 다음 그림	Next drawings	次の絵	之后的画
 이전·다음을 색으로 구분	Color previous and next	前後を色で区別	用颜色区分前后
+이전 그림 색상	Previous drawing color	前の絵の色	之前的画的颜色
+다음 그림 색상	Next drawing color	次の絵の色	之后的画的颜色
 빨강	Red	赤	红色
 주황	Orange	オレンジ	橙色
 모래색	Sand	砂色	沙色
@@ -567,7 +566,12 @@ yt-dlp가 이유를 알리지 않고 끝났습니다	yt-dlp ended without giving
 시작 메뉴에 추가	Add to the Start menu	スタートメニューに追加	添加到开始菜单
 프로젝트 파일(.frvm)을 CHARONOS로 열기	Open project files (.frvm) with CHARONOS	プロジェクトファイル (.frvm) を CHARONOS で開く	用 CHARONOS 打开项目文件 (.frvm)
 동영상의 연결 프로그램 목록에 추가	Offer CHARONOS under “Open with” for videos	動画の「プログラムから開く」に追加	添加到视频的“打开方式”列表
-기본 플레이어는 바뀌지 않습니다.	Your default player stays the same.	既定のプレーヤーは変わりません。	不会更改默认播放器。
+설치 후 기본 앱으로 지정할 수 있습니다.	You can set it as the default after installation.	インストール後に既定のアプリに設定できます。	安装后可设置为默认应用。
+동영상 재생 및 분석	Video playback and analysis	動画の再生と分析	视频播放与分析
+CHARONOS를 기본 동영상 앱으로 설정할까요?	Use CHARONOS as your default video player?	CHARONOS を既定の動画プレーヤーにしますか？	将 CHARONOS 设为默认视频播放器吗？
+Windows 설정에서 원하는 동영상 형식별로 CHARONOS를 선택하세요.	In Windows Settings, choose CHARONOS for each video format you want.	Windows の設定で、希望する動画形式ごとに CHARONOS を選んでください。	在 Windows 设置中为所需的视频格式选择 CHARONOS。
+기본 앱 설정 열기	Open default apps	既定のアプリ設定を開く	打开默认应用设置
+Windows 설정을 열 수 없습니다. 설정에서 ‘기본 앱’을 검색하세요.	Couldn't open Windows Settings. Search for “Default apps” in Settings.	Windows の設定で「既定のアプリ」を検索してください。	无法打开 Windows 设置。请在设置中搜索“默认应用”。
 처음 설정을 골라 주세요	Choose how to start	最初の設定を選んでください	请选择初始设置
 모두 나중에 설정에서 바꿀 수 있습니다.	You can change all of this later in the settings.	すべて後から設定で変更できます。	以后都可以在设置中更改。
 설치하지 못했습니다	Couldn't install	インストールできませんでした	安装失败
@@ -595,3 +599,26 @@ Windows에 등록하는 중…	Registering with Windows…	Windows に登録中�
 CHARONOS가 실행 중입니다. 닫은 뒤 다시 시도하세요.	CHARONOS is running. Close it and try again.	CHARONOS が実行中です。閉じてからもう一度お試しください。	CHARONOS 正在运行。请关闭后重试。
 화면을 열 수 없습니다. 그래픽 드라이버를 업데이트한 뒤 다시 실행하세요. CHARONOS에는 OpenGL 2.0 이상이 필요합니다.	The window can't be opened. Update your graphics driver and try again. CHARONOS needs OpenGL 2.0 or later.	画面を開けません。グラフィックスドライバーを更新してからもう一度起動してください。CHARONOS には OpenGL 2.0 以降が必要です。	无法打开窗口。请更新显卡驱动后重试。CHARONOS 需要 OpenGL 2.0 或更高版本。
 예기치 않은 문제로 CHARONOS를 닫습니다.	CHARONOS has to close because of an unexpected problem.	予期しない問題のため CHARONOS を終了します。	CHARONOS 因意外问题需要关闭。
+영상 변경	Change video	動画を変更	更换视频
+색상 채널	Color channel	カラーチャンネル	颜色通道
+빠른 실행	Quick actions	クイック操作	快捷操作
+우클릭으로 편집	Right-click to edit	右クリックで編集	右键编辑
+버튼 추가	Add button	ボタンを追加	添加按钮
+배경색	Background	背景色	背景色
+무작위	Random	ランダム	随机
+이미지 선택	Choose image	画像を選択	选择图片
+내장 아이콘	Built-in icons	内蔵アイコン	内置图标
+이미지를 열 수 없습니다.	Cannot open image.	画像を開けません。	无法打开图片。
+캔버스에서 제거	Remove from canvas	キャンバスから削除	从画布移除
+창 불투명도	Window opacity	ウィンドウの不透明度	窗口不透明度
+강조색	Accent color	アクセントカラー	强调色
+인터페이스 테마	Interface theme	テーマ	界面主题
+타임라인 테마	Timeline theme	タイムラインテーマ	时间线主题
+간결하게	Compact	コンパクト	紧凑
+삭제	Delete	削除	删除
+기본	Default	既定	默认
+테마	Theme	テーマ	主题
+언어 및 테마	Language & theme	言語とテーマ	语言和主题
+기능 검색	Search actions	機能を検索	搜索功能
+검색 결과가 없습니다.	No matches found.	該当する機能がありません。	未找到结果。
+미디어 아래	Below media	メディアの下	媒体下方

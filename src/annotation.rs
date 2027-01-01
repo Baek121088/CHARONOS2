@@ -591,8 +591,12 @@ impl Annotation {
             Shape::Image(..) => vec![Part::Path(corners(bounds), true)],
             Shape::Circle(..) => {
                 let radius = bounds.size() / 2.0;
-                let step = std::f32::consts::TAU / 96.0;
-                let around = (0..96).map(|i| center + Vec2::angled(i as f32 * step) * radius);
+                // Bound the chord error as a transformed ellipse grows.
+                let segments = ((radius * self.stretch.abs()).max_elem().sqrt() * 10.)
+                    .ceil()
+                    .clamp(96., 1024.) as usize;
+                let step = std::f32::consts::TAU / segments as f32;
+                let around = (0..segments).map(|i| center + Vec2::angled(i as f32 * step) * radius);
                 outlined(around.map(put).collect())
             }
             Shape::Text { text, size, .. } => {

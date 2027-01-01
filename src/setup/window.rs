@@ -22,7 +22,7 @@ use std::{
 const SIZE: egui::Vec2 = vec2(780.0, 560.0);
 const BAR: f32 = 38.0;
 const RAIL: f32 = 206.0;
-const STEPS: [&str; 4] = ["언어", "설치 위치", "초기 설정", "설치"];
+const STEPS: [&str; 4] = ["언어 및 테마", "설치 위치", "초기 설정", "설치"];
 
 /// Show the setup until it is closed. The program may be started at the end.
 pub fn install(package: Package) -> eframe::Result {
@@ -127,6 +127,12 @@ enum Work {
     Done(Option<PathBuf>),
 }
 
+/// Smooth, clamped progress for each overlapping part of the entrance.
+fn reveal_at(time: f32, start: f32, duration: f32) -> f32 {
+    let t = ((time - start) / duration).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 struct Setup {
     /// Without one, the program is taken away.
     package: Option<Package>,
@@ -139,6 +145,8 @@ struct Setup {
     step: usize,
     /// When this step was opened, for its entrance.
     since: f64,
+    /// The first visible frame of the setup, independent of any step.
+    opened: Option<f64>,
     work: Work,
     part: f32,
     about: &'static str,
@@ -174,6 +182,7 @@ impl Setup {
             forget: false,
             step: 0,
             since: f64::NEG_INFINITY,
+            opened: None,
             work: Work::Waiting,
             part: 0.0,
             about: "",
@@ -192,6 +201,14 @@ impl Setup {
             ..self.settings.clone()
         }
         .apply(ctx);
+    }
+
+    fn elapsed(&self, ctx: &Context, start: f64) -> f32 {
+        let speed = ctx.style().animation_time;
+        if speed <= 0.0 {
+            return f32::INFINITY;
+        }
+        (ctx.input(|input| input.time) - start) as f32 * MOTION_TIME / speed
     }
 
     fn is_busy(&self) -> bool {
@@ -305,23 +322,50 @@ impl Setup {
     }
 
     /// The name of the program and how far the setup is, at the left.
-    fn rail(&self, ui: &mut Ui, area: Rect) {
+    fn rail(&self, ui: &mut Ui, area: Rect, entrance: f32) {
         let rail = Rect::from_min_size(area.min, vec2(RAIL, area.height()));
         let painter = ui.painter().clone();
-        fill(&painter, rail, 0, PANEL);
-        line(&painter, rail.right_top(), rail.right_bottom(), BORDER);
-        let picture = Rect::from_min_size(rail.min + vec2(24.0, 34.0), vec2(54.0, 54.0));
+        let panel = reveal_at(entrance, 0.92, 0.25);
+        fill(&painter, rail, 0, PANEL.gamma_multiply(panel));
+        line(
+            &painter,
+            rail.right_top(),
+            rail.right_bottom(),
+            BORDER.gamma_multiply(panel),
+        );
+
+        let appear = reveal_at(entrance, 0.0, 0.30);
+        let name = reveal_at(entrance, 0.27, 0.26);
+        let travel = reveal_at(entrance, 0.53, 0.52);
+        let center = area.center() - vec2(0.0, name * 22.0);
+        let target = rail.min + vec2(51.0, 61.0);
+        let side = egui::lerp(66.0 + 30.0 * appear..=54.0, travel);
+        let picture = Rect::from_center_size(center.lerp(target, travel), egui::Vec2::splat(side));
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        painter.image(self.icon.id(), picture, whole, Color32::WHITE);
-        painter.text(
-            rail.min + vec2(24.0, 112.0),
-            Align2::LEFT_CENTER,
-            update::NAME,
-            heavy(20.0),
+        painter.image(
+            self.icon.id(),
+            picture,
+            whole,
+            Color32::WHITE.gamma_multiply(appear),
+        );
+
+        let font = heavy(egui::lerp(27.0..=20.0, travel));
+        let title = painter.layout_no_wrap(update::NAME.into(), font, STRONG.gamma_multiply(name));
+        let start = center + vec2(-title.size().x / 2.0, 80.0 - name * 10.0);
+        let end = rail.min + vec2(24.0, 112.0);
+        painter.galley(
+            start.lerp(end, travel) - vec2(0.0, title.size().y / 2.0),
+            title,
             STRONG,
         );
         let version = format!("v{}", update::VERSION);
-        label(&painter, rail.min + vec2(24.0, 135.0), version, 12.0, MUTED);
+        label(
+            &painter,
+            rail.min + vec2(24.0, 135.0),
+            version,
+            12.0,
+            MUTED.gamma_multiply(panel),
+        );
         if self.package.is_none() {
             return;
         }
@@ -341,23 +385,29 @@ impl Setup {
                 top + ahead.max(behind) * ROW + ROW - 4.0,
             ),
         );
-        fill(&painter, plate, 6, FOCUS_FILL);
+        let first = reveal_at(entrance, 1.02, 0.22);
+        fill(
+            &painter,
+            plate.translate(vec2(0.0, -13.0 * (1.0 - first))),
+            6,
+            accent_fill().gamma_multiply(first),
+        );
         for (index, name) in STEPS.into_iter().enumerate() {
-            let middle = top + index as f32 * ROW + (ROW - 4.0) / 2.0;
+            let reveal = reveal_at(entrance, 1.02 + index as f32 * 0.065, 0.22);
+            let mut painter = painter.clone();
+            painter.multiply_opacity(reveal);
+            let middle = top + index as f32 * ROW + (ROW - 4.0) / 2.0 - 13.0 * (1.0 - reveal);
             let mark = pos2(rail.left() + 33.0, middle);
             let done = index < self.step || matches!(self.work, Work::Done(_));
             let on = index == self.step;
-            if done {
-                painter.circle_filled(mark, 9.0, FOCUS);
-                let points = [vec2(-3.7, 0.0), vec2(-0.9, 2.8), vec2(3.9, -2.9)];
-                let points = points.map(|point| mark + point).to_vec();
-                painter.add(egui::Shape::line(points, Stroke::new(1.7_f32, VIEWER)));
-            } else {
-                let ink = if on { FOCUS } else { MUTED };
-                painter.circle_stroke(mark, 8.5, Stroke::new(1.2_f32, ink));
-                let font = FontId::proportional(11.0);
-                painter.text(mark, Align2::CENTER_CENTER, index + 1, font, ink);
-            }
+            let number_ink = if on || done { accent() } else { MUTED };
+            painter.text(
+                mark,
+                Align2::CENTER_CENTER,
+                index + 1,
+                heavy(13.0),
+                number_ink,
+            );
             let ink = if on { STRONG } else { MUTED };
             let name = tr(name);
             let size = controls::fitting(ui, name, 13.5, RAIL - 74.0);
@@ -402,9 +452,9 @@ impl Setup {
             let part = reveal(ui.ctx(), id, on);
             let painter = ui.painter();
             fill(painter, card, 8, SELECTED.gamma_multiply(0.75));
-            fill(painter, card, 8, CHOSEN.gamma_multiply(part));
+            fill(painter, card, 8, chosen_fill().gamma_multiply(part));
             let edge = match (on, lit) {
-                (true, _) => FOCUS,
+                (true, _) => accent(),
                 (_, true) => MUTED,
                 _ => SELECTED,
             };
@@ -427,7 +477,7 @@ impl Setup {
             );
             if part > 0.0 {
                 let mark = pos2(card.right() - 24.0, card.top() + 24.0);
-                painter.circle_filled(mark, 9.0 * part, FOCUS);
+                painter.circle_filled(mark, 9.0 * part, accent());
                 let points = [vec2(-3.7, 0.0), vec2(-0.9, 2.8), vec2(3.9, -2.9)];
                 let points = points.map(|point| mark + point * part).to_vec();
                 painter.add(egui::Shape::line(points, Stroke::new(1.7_f32, VIEWER)));
@@ -436,6 +486,9 @@ impl Setup {
                 self.settings.language = Some(language);
             }
         }
+        ui.add_space(12.);
+        ui.spacing_mut().item_spacing.y = 0.;
+        crate::settings::theme_controls(ui, &mut self.settings);
     }
 
     fn folder(&mut self, ui: &mut Ui) {
@@ -483,26 +536,41 @@ impl Setup {
         let size = say("필요한 공간: 약 {} MB", &[&format!("{size:.0}")]);
         dialog::text(ui, size, MUTED);
         ui.add_space(22.0);
+        let elapsed = self.elapsed(ui.ctx(), self.since);
         let choices = &mut self.choices;
-        toggle(
-            ui,
-            tr("바탕 화면에 바로 가기 만들기"),
-            "",
-            &mut choices.desktop,
-        );
-        toggle(ui, tr("시작 메뉴에 추가"), "", &mut choices.menu);
-        toggle(
-            ui,
-            tr("프로젝트 파일(.frvm)을 CHARONOS로 열기"),
-            "",
-            &mut choices.projects,
-        );
-        toggle(
-            ui,
-            tr("동영상의 연결 프로그램 목록에 추가"),
-            tr("기본 플레이어는 바뀌지 않습니다."),
-            &mut choices.videos,
-        );
+        let options = [
+            ("바탕 화면에 바로 가기 만들기", "", &mut choices.desktop),
+            ("시작 메뉴에 추가", "", &mut choices.menu),
+            (
+                "프로젝트 파일(.frvm)을 CHARONOS로 열기",
+                "",
+                &mut choices.projects,
+            ),
+            (
+                "동영상의 연결 프로그램 목록에 추가",
+                "설치 후 기본 앱으로 지정할 수 있습니다.",
+                &mut choices.videos,
+            ),
+        ];
+        for (index, (name, caption, value)) in options.into_iter().enumerate() {
+            let part = reveal_at(elapsed, index as f32 * 0.055, 0.23);
+            let offset = 12.0 * (1.0 - part);
+            ui.add_space(-offset);
+            ui.scope(|ui| {
+                ui.multiply_opacity(part);
+                if part < 1.0 {
+                    ui.disable();
+                    ui.ctx().request_repaint();
+                }
+                toggle(
+                    ui,
+                    tr(name),
+                    if caption.is_empty() { "" } else { tr(caption) },
+                    value,
+                );
+            });
+            ui.add_space(offset);
+        }
     }
 
     fn first_settings(&mut self, ui: &mut Ui) {
@@ -576,6 +644,37 @@ impl Setup {
                 dialog::text(ui, self.choices.folder.to_string_lossy(), MUTED);
                 ui.add_space(20.0);
                 toggle(ui, tr("지금 CHARONOS 실행"), "", &mut self.run);
+                if self.choices.videos {
+                    controls::divider(ui);
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(tr("CHARONOS를 기본 동영상 앱으로 설정할까요?"))
+                            .font(heavy(16.0))
+                            .color(STRONG),
+                    );
+                    ui.add_space(5.0);
+                    dialog::text(
+                        ui,
+                        tr("Windows 설정에서 원하는 동영상 형식별로 CHARONOS를 선택하세요."),
+                        MUTED,
+                    );
+                    ui.add_space(12.0);
+                    if dialog::button(ui, tr("기본 앱 설정 열기"), 148.0, dialog::Kind::Plain)
+                        .clicked()
+                    {
+                        let result = Command::new("explorer.exe")
+                            .arg("ms-settings:defaultapps?registeredAppUser=CHARONOS")
+                            .spawn();
+                        if result.is_err() {
+                            system::message(
+                                update::NAME,
+                                tr(
+                                    "Windows 설정을 열 수 없습니다. 설정에서 ‘기본 앱’을 검색하세요.",
+                                ),
+                            );
+                        }
+                    }
+                }
             }
             _ => self.running(ui, tr("설치하고 있습니다")),
         }
@@ -685,16 +784,37 @@ impl eframe::App for Setup {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
         let before = (lang::current(), self.settings.clone());
+        let now = ctx.input(|input| input.time);
+        let opened = *self.opened.get_or_insert(now);
+        let entrance = if self.package.is_some() {
+            // Keep the fully visible wordmark still for 1.5 real seconds at every motion speed.
+            let elapsed = self.elapsed(ctx, opened);
+            if elapsed <= 0.53 {
+                elapsed
+            } else {
+                self.elapsed(ctx, opened + 1.5).max(0.53)
+            }
+        } else {
+            f32::INFINITY
+        };
+        if entrance < 1.45 {
+            ctx.request_repaint();
+        } else {
+            self.opened = Some(f64::NEG_INFINITY);
+        }
+        let visible = reveal_at(entrance, 1.04, 0.26);
         let frame = egui::Frame::new().fill(WINDOW);
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
             let area = ui.max_rect();
-            self.rail(ui, area);
+            self.rail(ui, area, entrance);
             self.bar(ui, area);
             outline(ui.painter(), area, 0, BORDER);
 
+            if visible == 0.0 {
+                return;
+            }
             // A page comes in from the side and settles.
             let time = f64::from(ctx.style().animation_time) * 2.2;
-            let now = ctx.input(|input| input.time);
             let part = if time > 0.0 {
                 ((now - self.since) / time).clamp(0.0, 1.0) as f32
             } else {
@@ -712,15 +832,22 @@ impl eframe::App for Setup {
             let mut page = ui.new_child(
                 egui::UiBuilder::new()
                     .id_salt(("page", self.step))
-                    .max_rect(body.translate(vec2(slide, 0.0))),
+                    .max_rect(body.translate(vec2(slide, -10.0 * (1.0 - visible)))),
             );
-            page.set_opacity(1.0 - rest * 0.8);
+            if visible < 1.0 {
+                page.disable();
+            }
+            page.set_opacity(visible * (1.0 - rest * 0.8));
             self.page(&mut page);
             let foot = Rect::from_min_max(
                 pos2(body.left(), area.bottom() - 74.0),
                 pos2(body.right(), area.bottom() - 12.0),
             );
             let mut foot = ui.new_child(egui::UiBuilder::new().max_rect(foot));
+            if visible < 1.0 {
+                foot.disable();
+                foot.set_opacity(visible);
+            }
             self.buttons(&mut foot);
         });
         if before.1 != self.settings {

@@ -4,10 +4,11 @@ use crate::lang::{self, say, tr};
 use crate::{
     controls, dialog, media,
     media::PreviewQuality,
+    onion,
     shortcuts::{Command, GROUPS, Keys, Shortcuts},
     visual::*,
 };
-use eframe::egui::{self, Align2, Context, FontId, Key, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Context, FontId, Key, Rect, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -26,6 +27,11 @@ pub struct Settings {
     /// Minutes between automatic saves, or 0.
     pub autosave: u8,
     pub updates: bool,
+    pub deck: crate::deck::Deck,
+    pub opacity: u8,
+    pub accent: u8,
+    pub classic: bool,
+    pub timeline_style: u8,
     pub animations: bool,
     /// Length of the movements in percent.
     pub motion: u8,
@@ -41,6 +47,7 @@ pub struct Settings {
     /// Go back to the selection tool after a shape was drawn.
     pub single_shape: bool,
     pub new_drawings: bool,
+    pub onion_tints: [Color32; 2],
     /// Where exported files go, instead of beside the video.
     pub folder: Option<PathBuf>,
     pub open_folder: bool,
@@ -57,17 +64,23 @@ impl Default for Settings {
             start: Start::Home,
             autosave: 0,
             updates: true,
+            deck: Default::default(),
+            opacity: 100,
+            accent: 0,
+            classic: false,
+            timeline_style: 0,
             animations: true,
             motion: 100,
             zoom: 100,
             tooltips: true,
-            repeat: false,
+            repeat: true,
             quality: PreviewQuality::default(),
             volume: 100,
             skip: 10,
             line_width: 2,
             single_shape: true,
             new_drawings: true,
+            onion_tints: onion::DEFAULT_TINTS,
             folder: None,
             open_folder: false,
             remember_export: true,
@@ -141,6 +154,11 @@ impl Settings {
             start: choice(&value["start"], &STARTS).unwrap_or(first.start),
             autosave: choice(&value["autosave"], &AUTOSAVES).unwrap_or(first.autosave),
             updates: on("updates", first.updates),
+            deck: crate::deck::Deck::read(&value["deck"]),
+            opacity: number("opacity", 30, 100, 100),
+            accent: number("accent", 0, 7, 0),
+            classic: on("classic", false),
+            timeline_style: number("timelineStyle", 0, 2, 0),
             animations: first.animations,
             motion: choice(&value["motion"], &MOTIONS).unwrap_or(first.motion),
             zoom: choice(&value["zoom"], &ZOOMS).unwrap_or(first.zoom),
@@ -152,6 +170,13 @@ impl Settings {
             line_width: number("line_width", 1, 48, first.line_width),
             single_shape: on("single_shape", first.single_shape),
             new_drawings: on("new_drawings", first.new_drawings),
+            onion_tints: std::array::from_fn(|index| {
+                value["onion_tints"][index]
+                    .as_str()
+                    .and_then(crate::annotation::color)
+                    .filter(|color| color.is_opaque())
+                    .unwrap_or(first.onion_tints[index])
+            }),
             folder: value["folder"].as_str().map(PathBuf::from),
             open_folder: on("open_folder", first.open_folder),
             remember_export: on("remember_export", first.remember_export),
@@ -169,6 +194,11 @@ impl Settings {
             "motion": place(&self.motion, &MOTIONS),
             "zoom": place(&self.zoom, &ZOOMS),
             "tooltips": self.tooltips,
+            "deck": self.deck.write(),
+            "opacity": self.opacity,
+            "accent": self.accent,
+            "classic": self.classic,
+            "timelineStyle": self.timeline_style,
             "repeat": self.repeat,
             "quality": place(&self.quality, &QUALITIES),
             "volume": self.volume,
@@ -176,6 +206,7 @@ impl Settings {
             "line_width": self.line_width,
             "single_shape": self.single_shape,
             "new_drawings": self.new_drawings,
+            "onion_tints": self.onion_tints.map(crate::annotation::hex),
             "folder": self.folder.as_ref().map(|folder| folder.to_string_lossy()),
             "open_folder": self.open_folder,
             "remember_export": self.remember_export,
@@ -192,6 +223,8 @@ impl Settings {
             // Other fonts come first for the characters that several countries share.
             set_fonts(ctx);
         }
+        apply_accent(ctx, self.accent);
+        set_classic(self.classic);
         set_animations(ctx, self.animations);
         ctx.style_mut(|style| {
             style.animation_time *= f32::from(self.motion) / 100.0;
@@ -210,15 +243,17 @@ impl Settings {
 enum Page {
     General,
     Screen,
+    Theme,
     Playback,
     Drawing,
     Export,
     Keys,
 }
 
-const PAGES: [(Page, &str); 6] = [
+const PAGES: [(Page, &str); 7] = [
     (Page::General, "일반"),
     (Page::Screen, "화면"),
+    (Page::Theme, "테마"),
     (Page::Playback, "재생"),
     (Page::Drawing, "주석"),
     (Page::Export, "내보내기"),
@@ -369,7 +404,7 @@ impl Window {
         let ahead = ui.ctx().animate_value_with_time(id.with(0), at, time);
         let behind = ui.ctx().animate_value_with_time(id.with(1), at, time * 1.8);
         let plate = row(ahead.min(behind), 1.0 + (ahead - behind).abs());
-        fill(ui.painter(), plate, 6, FOCUS_FILL);
+        fill(ui.painter(), plate, 6, accent_fill());
         for (index, (page, name)) in PAGES.into_iter().enumerate() {
             let name = tr(name);
             let rect = row(index as f32, 1.0);
@@ -379,7 +414,7 @@ impl Window {
                 egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, name)
             });
             if response.has_focus() {
-                outline(ui.painter(), rect, 6, FOCUS);
+                outline(ui.painter(), rect, 6, accent());
             }
             let ink = if on || response.hovered() {
                 STRONG
@@ -430,6 +465,17 @@ impl Window {
                     tr("창을 다른 프로그램보다 앞에 둡니다."),
                     pinned,
                 );
+            }
+            Page::Theme => {
+                theme_controls(ui, settings);
+                pick(
+                    ui,
+                    tr("타임라인 테마"),
+                    "",
+                    &mut settings.timeline_style,
+                    &[(0, "Studio"), (2, "Legacy"), (1, "간결하게")],
+                );
+                number(ui, tr("창 불투명도"), &mut settings.opacity, 30..=100, "%");
             }
             Page::Screen => {
                 toggle(
@@ -549,7 +595,7 @@ impl Window {
         let mut commands = Command::all();
         let text = match (&self.news, self.capturing) {
             (Some(news), _) => (news.as_str(), SAND),
-            (None, Some(_)) => (tr("새 키를 누르세요. Esc를 누르면 취소합니다."), FOCUS),
+            (None, Some(_)) => (tr("새 키를 누르세요. Esc를 누르면 취소합니다."), accent()),
             (None, None) => (tr("바꿀 키를 클릭한 뒤 새 키를 누르세요."), MUTED),
         };
         dialog::text(ui, text.0, text.1);
@@ -592,10 +638,10 @@ impl Window {
             ui.painter(),
             cap,
             5,
-            if waiting { CHOSEN } else { SELECTED },
+            if waiting { chosen_fill() } else { SELECTED },
         );
         let edge = if waiting {
-            FOCUS
+            accent()
         } else if lit {
             MUTED
         } else {
@@ -695,6 +741,13 @@ impl Window {
                     ..now
                 }
             }
+            Page::Theme => Settings {
+                classic: false,
+                accent: 0,
+                timeline_style: 0,
+                opacity: 100,
+                ..now
+            },
             Page::Screen => Settings {
                 animations: first.animations,
                 motion: first.motion,
@@ -782,6 +835,35 @@ fn row(ui: &mut Ui, name: &str, caption: &str, contents: impl FnOnce(&mut Ui, Re
     ui.add_space(15.0);
 }
 
+pub fn theme_controls(ui: &mut Ui, settings: &mut Settings) {
+    let previous = settings.classic;
+    pick(
+        ui,
+        tr("인터페이스 테마"),
+        "",
+        &mut settings.classic,
+        &[(false, "Studio"), (true, "Legacy")],
+    );
+    row(ui, tr("강조색"), "", |ui, rect| {
+        for (i, color) in ACCENTS.iter().enumerate() {
+            let center = pos2(rect.right() - 12. - (7 - i) as f32 * 27., rect.center().y);
+            let hit = Rect::from_center_size(center, vec2(25., 25.));
+            let response = ui.interact(hit, ui.id().with(("accent", i)), Sense::click());
+            if response.clicked() {
+                settings.accent = i as u8;
+            }
+            ui.painter().circle_filled(center, 8., *color);
+            if settings.accent == i as u8 || response.hovered() {
+                ui.painter()
+                    .circle_stroke(center, 11., egui::Stroke::new(1.5_f32, TEXT));
+            }
+        }
+    });
+    if settings.classic != previous {
+        settings.timeline_style = if settings.classic { 2 } else { 0 };
+    }
+}
+
 pub fn toggle(ui: &mut Ui, name: &str, caption: &str, on: &mut bool) {
     row(ui, name, caption, |ui, rect| {
         controls::switch_in(ui, rect, on, name);
@@ -823,12 +905,31 @@ mod tests {
     use crate::project::new_id;
 
     #[test]
+    fn legacy_keeps_the_selected_accent() {
+        let ctx = egui::Context::default();
+        let mut settings = Settings::default();
+        for (index, &color) in ACCENTS.iter().enumerate() {
+            settings.accent = index as u8;
+            for classic in [false, true, false] {
+                settings.classic = classic;
+                settings.apply(&ctx);
+                assert_eq!(accent(), color);
+            }
+        }
+        Settings::default().apply(&ctx);
+    }
+
+    #[test]
     fn settings_are_kept_and_nonsense_in_the_file_does_no_harm() {
         let folder = std::env::temp_dir().join(new_id("charonos-settings-"));
         let file = folder.join("interface-motion");
         assert_eq!(Settings::load(Some(&file)), Settings::default());
         let mut settings = Settings {
             start: Start::Recent,
+            opacity: 68,
+            accent: 3,
+            classic: true,
+            timeline_style: 2,
             autosave: 5,
             animations: false,
             motion: 170,
@@ -837,6 +938,7 @@ mod tests {
             volume: 35,
             folder: Some("D:/영상/내보내기".into()),
             single_shape: false,
+            onion_tints: [Color32::YELLOW, Color32::GREEN],
             ..Settings::default()
         };
         settings.shortcuts.assign(Command::Play, None);

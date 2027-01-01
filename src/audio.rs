@@ -321,7 +321,7 @@ mod tests {
                 sources: vec![(clip.source.clone(), clip.duration)],
                 times: clip.frame_times.clone(),
                 analysis: crate::analysis::Mode::Original,
-                quality: crate::media::PreviewQuality::default(),
+                max_side: crate::media::PreviewQuality::default().max_side(),
             };
             frames.open(reel, want(0));
             let start = std::time::Instant::now();
@@ -329,7 +329,7 @@ mod tests {
             while start.elapsed() < Duration::from_millis(4_500) {
                 let frame = (start.elapsed().as_secs_f64() * 60.0) as u32;
                 frames.want(want(frame % (clip.last_frame + 1)));
-                if let Some((frame, _)) = frames.picture(shown) {
+                if let Some((frame, _)) = frames.picture(0, shown) {
                     shown = Some(frame);
                     pictures += 1;
                 }

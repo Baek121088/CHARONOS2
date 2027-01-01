@@ -21,19 +21,22 @@ pub enum Panel {
     Viewer,
     Notes,
     Timeline,
+    Deck,
 }
 
 impl Panel {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Media,
         Self::Tools,
         Self::Viewer,
         Self::Notes,
         Self::Timeline,
+        Self::Deck,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::Deck => tr("빠른 실행"),
             Self::Media => tr("미디어"),
             Self::Tools => tr("주석"),
             Self::Viewer => tr("뷰어"),
@@ -44,6 +47,7 @@ impl Panel {
 
     fn home(self) -> Place {
         match self {
+            Self::Deck => Place::UnderMedia,
             Self::Media | Self::Tools => Place::Left,
             Self::Viewer => Place::Center,
             Self::Notes => Place::Right,
@@ -53,6 +57,7 @@ impl Panel {
 
     fn float_size(self) -> egui::Vec2 {
         match self {
+            Self::Deck => vec2(230., TITLE_HEIGHT + 100.),
             Self::Media => vec2(300.0, 480.0),
             Self::Tools => vec2(440.0, TOOLS_HEIGHT),
             Self::Viewer => vec2(720.0, 450.0),
@@ -63,6 +68,7 @@ impl Panel {
 
     fn float_min(self) -> Vec2 {
         match self {
+            Self::Deck => vec2(108., TITLE_HEIGHT + 54.),
             Self::Tools => vec2(280.0, TOOLS_HEIGHT),
             Self::Timeline => vec2(300.0, TITLE_HEIGHT + 118.0),
             _ => vec2(180.0, TITLE_HEIGHT + 120.0),
@@ -76,6 +82,7 @@ impl Panel {
     /// The narrowest strip that still shows everything the panel needs.
     fn min_extent(self, place: Place) -> f32 {
         let [flat, side] = match self {
+            Self::Deck => [80., 110.],
             Self::Media => [84.0, 140.0],
             Self::Tools => [36.0, 40.0],
             Self::Viewer => [120.0, 200.0],
@@ -88,6 +95,13 @@ impl Panel {
     fn extent(self, place: Place) -> f32 {
         let side = place.is_side();
         match self {
+            Self::Deck => {
+                if side {
+                    181.
+                } else {
+                    112.
+                }
+            }
             Self::Media => {
                 if side {
                     181.0
@@ -130,6 +144,7 @@ pub enum Place {
     Center,
     Floating,
     Hidden,
+    UnderMedia,
 }
 
 impl Place {
@@ -155,6 +170,7 @@ impl Place {
             Self::Center => tr("가운데"),
             Self::Floating => tr("별도 창"),
             Self::Hidden => tr("숨김"),
+            Self::UnderMedia => tr("미디어 아래"),
         }
     }
 }
@@ -172,13 +188,13 @@ struct Move {
 }
 
 pub struct Dock {
-    places: [Place; 5],
-    previous: [Place; 5],
+    places: [Place; 6],
+    previous: [Place; 6],
     /// Panels on the same side, from the edge of the window inwards.
-    order: [Panel; 5],
+    order: [Panel; 6],
     /// Chosen sizes, separately for top or bottom and for the sides.
-    sizes: [[Option<f32>; 2]; 5],
-    positions: [Option<Pos2>; 5],
+    sizes: [[Option<f32>; 2]; 6],
+    positions: [Option<Pos2>; 6],
     main: Rect,
     room: Rect,
     /// Corner of the main window on the desktop, in pixels, and its display scale.
@@ -188,8 +204,11 @@ pub struct Dock {
     /// The annotation tools were last docked at a side, so their window is upright too.
     upright: bool,
     /// Separate windows that already belong to the main window.
-    owned: [bool; 5],
+    owned: [bool; 6],
     /// How much of its height the timeline has: none without a video.
+    pub legacy: bool,
+    deck_target: Option<Rect>,
+    pub compact: bool,
     pub timeline_share: f32,
     /// Only the viewer and the timeline are shown; the places of the others are kept.
     focused: bool,
@@ -204,15 +223,18 @@ impl Default for Dock {
             places,
             previous,
             order: Panel::ALL,
-            sizes: [[None; 2]; 5],
-            positions: [None; 5],
+            sizes: [[None; 2]; 6],
+            positions: [None; 6],
             main: Rect::ZERO,
             room: Rect::ZERO,
             root_origin: Vec2::ZERO,
             root_scale: 1.0,
             moving: None,
             upright: true,
-            owned: [false; 5],
+            owned: [false; 6],
+            legacy: false,
+            deck_target: None,
+            compact: false,
             timeline_share: 1.0,
             focused: false,
         }
@@ -240,8 +262,8 @@ impl Dock {
         match (panel, self.place(panel)) {
             (_, place) if !self.focused => place,
             (Panel::Viewer, _) => Place::Center,
-            (Panel::Timeline, Place::Floating) => Place::Bottom,
-            (Panel::Timeline, place) => place,
+            (Panel::Timeline, Place::Hidden) => Place::Hidden,
+            (Panel::Timeline, _) => Place::Bottom,
             _ => Place::Hidden,
         }
     }
@@ -308,16 +330,25 @@ impl Dock {
         }
     }
 
-    pub fn layout(&mut self, ui: &Ui, area: Rect) -> [Option<Rect>; 5] {
+    pub fn layout(&mut self, ui: &Ui, area: Rect) -> [Option<Rect>; 6] {
         self.main = area;
         self.root_scale = ui.ctx().pixels_per_point();
         self.root_origin = window_corner(ui.ctx(), ViewportId::ROOT) * self.root_scale;
         let (rects, room) = self.arrange(area);
+        self.deck_target =
+            rects[Panel::Media as usize].map(|r| r.with_min_y((r.bottom() - 112.).max(r.top())));
         self.room = room;
         rects
     }
 
     fn extent(&self, panel: Panel, place: Place) -> f32 {
+        if panel == Panel::Timeline && self.compact && !place.is_side() {
+            return 46. * self.timeline_share;
+        }
+        if panel == Panel::Timeline && self.legacy && !place.is_side() {
+            return self.sizes[panel as usize][0].map_or(76., |h| (h - 42.).max(76.))
+                * self.timeline_share;
+        }
         self.sizes[panel as usize][usize::from(place.is_side())]
             .unwrap_or_else(|| panel.extent(place))
             * if panel == Panel::Timeline {
@@ -332,8 +363,8 @@ impl Dock {
     }
 
     /// Rectangles of the docked panels and what is left between them.
-    fn arrange(&self, mut room: Rect) -> ([Option<Rect>; 5], Rect) {
-        let mut rects = [None; 5];
+    fn arrange(&self, mut room: Rect) -> ([Option<Rect>; 6], Rect) {
+        let mut rects = [None; 6];
         // Keep the full-width timeline and existing media/sidebar order at startup.
         for place in [Place::Bottom, Place::Top, Place::Left, Place::Right] {
             let panels = self
@@ -386,8 +417,11 @@ impl Dock {
     }
 
     /// Let the inner edge of every docked panel be dragged. A double click restores its size.
-    pub fn splitters(&mut self, ui: &Ui, rects: &[Option<Rect>; 5]) {
+    pub fn splitters(&mut self, ui: &Ui, rects: &[Option<Rect>; 6]) {
         for panel in Panel::ALL {
+            if self.compact && panel == Panel::Timeline && !self.current(panel).is_side() {
+                continue;
+            }
             let place = self.current(panel);
             let Some(rect) = rects[panel as usize] else {
                 continue;
@@ -426,12 +460,21 @@ impl Dock {
                     _ => rect.bottom() - pointer.y,
                 };
                 let free = span(self.room, place) - if side { 165.0 } else { 100.0 };
-                let least = panel.min_extent(place);
-                *size = Some(length.clamp(least, (span(rect, place) + free).max(least)));
+                let least = if panel == Panel::Timeline && self.legacy && !side {
+                    76.
+                } else {
+                    panel.min_extent(place)
+                };
+                let size_value = length.clamp(least, (span(rect, place) + free).max(least));
+                *size = Some(if panel == Panel::Timeline && self.legacy && !side {
+                    size_value + 42.
+                } else {
+                    size_value
+                });
                 ui.ctx().request_repaint();
             }
             if response.hovered() || response.dragged() {
-                fill(ui.painter(), edge.expand2(reach / 3.0), 0, FOCUS);
+                fill(ui.painter(), edge.expand2(reach / 3.0), 0, accent());
             }
         }
     }
@@ -451,7 +494,7 @@ impl Dock {
             ui.painter(),
             mark,
             1,
-            if grip.hovered() { FOCUS } else { SELECTED },
+            if grip.hovered() { accent() } else { SELECTED },
         );
         let grip = grip.on_hover_cursor(CursorIcon::Grab);
         if grip.double_clicked() {
@@ -557,7 +600,7 @@ impl Dock {
 
     /// The separate windows are gone until the workspace opens again.
     pub fn close_windows(&mut self) {
-        self.owned = [false; 5];
+        self.owned = [false; 6];
         self.moving = None;
     }
 
@@ -599,23 +642,68 @@ impl Dock {
             }
             _ => true,
         };
-        if down && waiting {
-            ctx.set_cursor_icon(CursorIcon::Grabbing);
-            return;
-        }
-        self.moving = None;
         let size = ctx
             .input_for(panel.viewport(), |input| input.viewport().outer_rect)
             .map_or(self.float_sizes(panel).0, |rect| rect.size());
         let on_main = |at: Pos2| ((at.to_vec2() - self.root_origin) / self.root_scale).to_pos2();
         let window = Rect::from_min_max(on_main(corner * scale), on_main((corner + size) * scale));
-        if let Some((place, outermost)) = self.landing(panel, on_main(cursor), window) {
+        let target = self.landing(panel, on_main(cursor), window);
+        if down && waiting {
+            ctx.set_cursor_icon(CursorIcon::Grabbing);
+            if let Some((place, outermost)) = target {
+                self.paint_guide(ctx, place, outermost);
+            }
+            return;
+        }
+        self.moving = None;
+        if let Some((place, outermost)) = target {
             self.attach(panel, place, outermost);
+        }
+    }
+
+    fn paint_guide(&self, ctx: &Context, place: Place, outermost: bool) {
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("dock guide"),
+        ));
+        if place == Place::UnderMedia
+            && let Some(r) = self.deck_target
+        {
+            fill(&painter, r.shrink(3.), 5, accent().gamma_multiply(0.12));
+            outline(&painter, r.shrink(3.), 5, accent());
+            return;
+        }
+        let bounds = if outermost { self.main } else { self.room };
+        let edge = bounds.shrink(3.0);
+        if !edge.is_positive() {
+            return;
+        }
+        let (from, to) = match place {
+            Place::Left => (edge.left_top(), edge.left_bottom()),
+            Place::Right => (edge.right_top(), edge.right_bottom()),
+            Place::Top => (edge.left_top(), edge.right_top()),
+            Place::Bottom => (edge.left_bottom(), edge.right_bottom()),
+            Place::Center => {
+                fill(&painter, edge, 5, accent().gamma_multiply(0.08));
+                outline(&painter, edge, 5, accent());
+                return;
+            }
+            _ => return,
+        };
+        let painter = painter.with_clip_rect(bounds);
+        for (width, opacity) in [(18.0_f32, 0.08), (9.0, 0.14), (3.0, 0.94)] {
+            painter.line_segment(
+                [from, to],
+                egui::Stroke::new(width, accent().gamma_multiply(opacity)),
+            );
         }
     }
 
     /// Where a window that was let go attaches, and whether it goes outside the panels there.
     fn landing(&self, panel: Panel, pointer: Pos2, window: Rect) -> Option<(Place, bool)> {
+        if panel == Panel::Deck && self.deck_target.is_some_and(|r| r.contains(pointer)) {
+            return Some((Place::UnderMedia, false));
+        }
         let sides = [Place::Left, Place::Right, Place::Top, Place::Bottom];
         // Positive inside the rectangle.
         let depth = |rect: Rect, place| match place {
@@ -699,6 +787,13 @@ impl Dock {
     }
 
     fn grip_rects(panel: Panel, area: Rect) -> (Rect, Rect) {
+        if panel == Panel::Deck {
+            let center = pos2(area.center().x + 8., area.top() + 13.);
+            return (
+                Rect::from_center_size(center, vec2(36., 15.)),
+                Rect::from_center_size(center, vec2(20., 2.)),
+            );
+        }
         let strip = panel == Panel::Tools && area.width() > 2.0 * area.height();
         let (center, hit, mark) = if panel == Panel::Timeline || strip {
             let length = (area.height() * 0.5).min(25.0);

@@ -87,7 +87,7 @@ impl<'a> Row<'a> {
             let points = [vec2(-4.2, 0.2), vec2(-1.2, 3.2), vec2(4.4, -3.4)];
             painter.add(egui::Shape::line(
                 points.map(|point| center + point).to_vec(),
-                Stroke::new(1.8_f32, if self.enabled { FOCUS } else { ink }),
+                Stroke::new(1.8_f32, if self.enabled { accent() } else { ink }),
             ));
         }
         let mut right = rect.right() - END;
@@ -135,7 +135,7 @@ pub fn header(ui: &mut Ui, name: &str, detail: &str) {
             Align2::RIGHT_CENTER,
             detail,
             FontId::monospace(12.5),
-            FOCUS,
+            accent(),
         )
         .left();
     write(ui, rect, right, name, MUTED);

@@ -37,15 +37,15 @@ pub fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, name: &str, active: bool
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
     let painter = ui.painter();
     if active {
-        fill(painter, rect, 4, FOCUS_FILL);
+        fill(painter, rect, 4, accent_fill());
     }
     let color = if active || response.hovered() || response.has_focus() {
-        FOCUS
+        accent()
     } else {
         TEXT
     };
     let svg = match icon {
-        Icon::FileAdd => Some(include_str!("../assets/file-plus.svg")),
+        Icon::FileAdd => Some(include_str!("../assets/deck/file-plus-corner.svg")),
         Icon::FolderAdd => Some(include_str!("../assets/folder-plus.svg")),
         _ => None,
     };
@@ -79,7 +79,7 @@ fn entry(ui: &mut Ui, name: &str, active: bool, child: bool, expanded: Option<bo
     item_background(&painter, rect, active, &response);
     let y = rect.center().y.round_to_pixels(painter.pixels_per_point());
     let center = |x| pos2(rect.left() + x, y);
-    let ink = if active { FOCUS } else { MUTED };
+    let ink = if active { accent() } else { MUTED };
     let indent = if child {
         20.0
     } else if expanded.is_some() {
@@ -151,7 +151,7 @@ pub fn tile(
             preview.center(),
             include_str!("../assets/folder.svg"),
             (preview.height() - 11.0).min(33.0),
-            FOCUS,
+            accent(),
         );
     } else if let Some(texture) = texture {
         let size = texture.size_vec2();
@@ -177,7 +177,7 @@ pub fn tile(
 
 pub fn accept_clip(ui: &Ui, response: &Response) -> Option<usize> {
     if response.dnd_hover_payload::<MediaDrag>().is_some() {
-        outline(ui.painter(), response.rect, 4, FOCUS);
+        outline(ui.painter(), response.rect, 4, accent());
     }
     response
         .dnd_release_payload::<MediaDrag>()
@@ -186,7 +186,12 @@ pub fn accept_clip(ui: &Ui, response: &Response) -> Option<usize> {
 
 fn item_background(painter: &Painter, rect: Rect, active: bool, response: &Response) {
     if active || response.hovered() || response.has_focus() {
-        fill(painter, rect, 5, if active { FOCUS_FILL } else { RAISED });
+        fill(
+            painter,
+            rect,
+            5,
+            if active { accent_fill() } else { RAISED },
+        );
     }
 }
 
@@ -230,16 +235,20 @@ pub fn paint_svg(
     size: f32,
     ink: Color32,
 ) {
-    let id = egui::Id::new(("media svg", source));
+    let density = painter.pixels_per_point();
+    let side = (size * density).round().clamp(1., 192.) as u32;
+    let id = egui::Id::new(("media svg", source, side));
     let texture = ctx
         .data(|data| data.get_temp::<TextureHandle>(id))
         .or_else(|| {
-            let texture = svg_texture(ctx, "media SVG", source)?;
+            let texture = svg_texture(ctx, "media SVG", source, side)?;
             ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
             Some(texture)
         });
     if let Some(texture) = texture {
-        let rect = Rect::from_center_size(center, vec2(size, size));
+        let extent = egui::Vec2::splat(side as f32 / density);
+        let origin = ((center - extent * 0.5) * density).round() / density;
+        let rect = Rect::from_min_size(origin, extent);
         painter.image(
             texture.id(),
             rect,
@@ -249,18 +258,23 @@ pub fn paint_svg(
     }
 }
 
-pub fn svg_texture(ctx: &egui::Context, name: &str, svg: &str) -> Option<TextureHandle> {
+pub fn svg_texture(ctx: &egui::Context, name: &str, svg: &str, side: u32) -> Option<TextureHandle> {
     let svg = svg.replace("currentColor", "white");
     let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).ok()?;
-    let mut pixels = resvg::tiny_skia::Pixmap::new(96, 96)?;
+    // Average premultiplied subpixels before upload. Bilinear sampling alone
+    // only reads four texels, dropping narrow strokes in small icons.
+    let samples = side * 4;
+    let mut pixels = resvg::tiny_skia::Pixmap::new(samples, samples)?;
     let transform = resvg::tiny_skia::Transform::from_scale(
-        96.0 / tree.size().width(),
-        96.0 / tree.size().height(),
+        samples as f32 / tree.size().width(),
+        samples as f32 / tree.size().height(),
     );
     resvg::render(&tree, transform, &mut pixels.as_mut());
+    let image = image::RgbaImage::from_raw(samples, samples, pixels.take())?;
+    let small = image::imageops::resize(&image, side, side, image::imageops::FilterType::Lanczos3);
     Some(ctx.load_texture(
         name,
-        egui::ColorImage::from_rgba_premultiplied([96, 96], pixels.data()),
+        egui::ColorImage::from_rgba_premultiplied([side as usize; 2], small.as_raw()),
         egui::TextureOptions::LINEAR,
     ))
 }

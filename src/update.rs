@@ -265,7 +265,7 @@ impl Updater {
             fill(painter, rect, 6, RAISED);
         }
         let center = rect.center();
-        let ink = Stroke::new(1.6_f32, FOCUS);
+        let ink = Stroke::new(1.6_f32, accent());
         let at = |x: f32, y: f32| center + vec2(x, y);
         painter.line_segment([at(0.0, -6.5), at(0.0, 2.5)], ink);
         for points in [
@@ -364,7 +364,9 @@ impl Updater {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 15.0;
                 let (rect, _) = ui.allocate_exact_size(vec2(54.0, 54.0), Sense::hover());
-                egui::Image::from_texture((icon.id(), rect.size())).paint_at(ui, rect);
+                egui::Image::from_texture((icon.id(), rect.size()))
+                    .corner_radius(15)
+                    .paint_at(ui, rect);
                 ui.vertical(|ui| {
                     ui.add_space(5.0);
                     ui.spacing_mut().item_spacing.y = 4.0;
@@ -380,7 +382,7 @@ impl Updater {
                     MUTED,
                 ),
                 State::Checking => (tr("업데이트를 확인하는 중…").into(), MUTED),
-                State::Latest => (tr("최신 버전입니다.").into(), FOCUS),
+                State::Latest => (tr("최신 버전입니다.").into(), accent()),
                 State::Available(new) => (say("새 버전 v{}이 있습니다.", &[&new.version]), TEXT),
                 State::Installing(new) => (say("v{}을 설치하는 중…", &[&new.version]), TEXT),
                 State::Ready(new) => {
@@ -388,7 +390,7 @@ impl Updater {
                         "v{}을 설치했습니다. 다시 시작하면 열립니다.",
                         &[&new.version],
                     );
-                    (text, FOCUS)
+                    (text, accent())
                 }
                 State::Failed(_, error) => (format!("{error}."), ROSE),
             };

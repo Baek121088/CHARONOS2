@@ -9,7 +9,7 @@ const PRESETS: [(Color32, &str); 7] = [
     (ROSE, "빨강"),
     (Color32::from_rgb(240, 159, 107), "주황"),
     (SAND, "모래색"),
-    (FOCUS, "회녹색"),
+    (ACCENTS[0], "회녹색"),
     (Color32::from_rgb(123, 173, 225), "파랑"),
     (Color32::from_rgb(171, 146, 224), "보라"),
     (TEXT, "흰색"),
@@ -140,7 +140,7 @@ pub fn show(ui: &mut Ui, color: &mut Color32) {
         let lit = add.hovered() || add.has_focus();
         fill(ui.painter(), rect.shrink(3.0), 3, SELECTED);
         if lit {
-            outline(ui.painter(), rect, 4, FOCUS);
+            outline(ui.painter(), rect, 4, accent());
         }
         let ink = Stroke::new(1.5_f32, if lit { STRONG } else { TEXT });
         for arm in [vec2(4.0, 0.0), vec2(0.0, 4.0)] {
@@ -181,7 +181,7 @@ fn swatch(ui: &mut Ui, color: Color32, chosen: bool, name: &str) -> egui::Respon
     button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
     fill(ui.painter(), rect.shrink(3.0), 3, color);
     if chosen || button.hovered() || button.has_focus() {
-        outline(ui.painter(), rect, 4, FOCUS);
+        outline(ui.painter(), rect, 4, accent());
     }
     if chosen {
         let ink = if Hsva::from(color).v > 0.65 {

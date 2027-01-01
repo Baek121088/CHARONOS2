@@ -172,6 +172,9 @@ impl Command {
             .unwrap_or(0)
     }
 
+    pub fn id(self) -> &'static str {
+        ENTRIES[self.index()].id
+    }
     pub fn name(self) -> &'static str {
         tr(ENTRIES[self.index()].name)
     }

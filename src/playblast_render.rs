@@ -145,9 +145,13 @@ fn cover(
         let mut all = Rect::NOTHING;
         for item in ctx.tessellate(output.shapes, output.pixels_per_point) {
             if let egui::epaint::Primitive::Mesh(mesh) = item.primitive {
-                for vertex in &mesh.vertices {
-                    if vertex.color != egui::Color32::TRANSPARENT && vertex.pos.is_finite() {
-                        all.extend_with(vertex.pos);
+                // A transparent vertex bounds the outer edge of the antialiasing
+                // ramp. Its neighbouring pixels still contain some ink.
+                if mesh.vertices.iter().any(|v| v.color.a() > 0) {
+                    for vertex in &mesh.vertices {
+                        if vertex.pos.is_finite() {
+                            all.extend_with(vertex.pos);
+                        }
                     }
                 }
             }

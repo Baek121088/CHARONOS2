@@ -7,7 +7,7 @@ pub fn track(painter: &Painter, rect: Rect, part: f32) {
     fill(painter, rect, 2, SELECTED);
     let mut done = rect;
     done.max.x = egui::lerp(rect.x_range(), part);
-    fill(painter, done, 2, FOCUS);
+    fill(painter, done, 2, accent());
 }
 
 /// Where the pointer drags a slider to, as a part between 0 and 1.
@@ -46,7 +46,7 @@ pub fn slider(ui: &mut Ui, width: f32, part: f32, name: &str) -> Option<f32> {
         painter,
         Rect::from_min_max(bar.min, pos2(at.x, bar.bottom())),
         2,
-        FOCUS,
+        accent(),
     );
     knob(painter, at, &response, None);
     moved
@@ -83,8 +83,8 @@ pub fn amount(
 
 pub fn check_box(painter: &Painter, center: Pos2, on: bool) {
     let plate = Rect::from_center_size(center, vec2(16.0, 16.0));
-    fill(painter, plate, 4, if on { FOCUS } else { SELECTED });
-    outline(painter, plate, 4, if on { FOCUS } else { MUTED });
+    fill(painter, plate, 4, if on { accent() } else { SELECTED });
+    outline(painter, plate, 4, if on { accent() } else { MUTED });
     if on {
         let points = [vec2(-3.7, 0.0), vec2(-0.8, 3.0), vec2(4.0, -3.1)];
         painter.add(egui::Shape::line(
@@ -114,7 +114,7 @@ pub fn checkbox(ui: &mut Ui, on: &mut bool, name: &str) -> Response {
             ui.painter(),
             Rect::from_center_size(center, vec2(20.0, 20.0)),
             5,
-            FOCUS,
+            accent(),
         );
     }
     ui.painter().galley(
@@ -147,7 +147,7 @@ pub fn switch_in(ui: &Ui, rect: Rect, on: &mut bool, name: &str) {
         pos2(rect.right() - 34.0, rect.center().y - 9.5),
         vec2(34.0, 19.0),
     );
-    fill(painter, plate, 10, if *on { FOCUS } else { SELECTED });
+    fill(painter, plate, 10, if *on { accent() } else { SELECTED });
     if response.hovered() || response.has_focus() {
         outline(painter, plate, 10, STRONG.gamma_multiply(0.6));
     }
@@ -191,7 +191,7 @@ pub fn segments_over<T: Copy + PartialEq>(
         pos2(x(ahead.min(behind)), room.top()),
         pos2(x(ahead.max(behind)) + each, room.bottom()),
     );
-    fill(ui.painter(), plate, 5, CHOSEN);
+    fill(ui.painter(), plate, 5, chosen_fill());
     for (index, (choice, name)) in choices.iter().enumerate() {
         let name = tr(name);
         let part = Rect::from_min_size(pos2(x(index as f32), room.top()), vec2(each, 24.0));
@@ -202,7 +202,7 @@ pub fn segments_over<T: Copy + PartialEq>(
             egui::WidgetInfo::selected(kind, ui.is_enabled(), on, name)
         });
         if response.has_focus() {
-            outline(ui.painter(), part, 5, FOCUS);
+            outline(ui.painter(), part, 5, accent());
         }
         let lit = on || response.hovered();
         ui.painter().text(

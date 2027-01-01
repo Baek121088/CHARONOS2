@@ -11,13 +11,64 @@ pub const VIEWER: Color32 = Color32::from_rgb(18, 18, 17);
 pub const TEXT: Color32 = Color32::from_rgb(229, 227, 219);
 pub const STRONG: Color32 = Color32::from_rgb(250, 249, 245);
 pub const MUTED: Color32 = Color32::from_rgb(163, 160, 151);
-pub const FOCUS: Color32 = Color32::from_rgb(162, 185, 172);
-/// The chosen one of several choices on a [`SELECTED`] ground.
-pub const CHOSEN: Color32 = Color32::from_rgb(84, 107, 95);
-pub const FOCUS_FILL: Color32 = Color32::from_rgb(60, 73, 66);
+// The classic colours come from Charonos 1.2.9's Pal::accent and accentSoft.
+pub const ACCENTS: [Color32; 8] = [
+    Color32::from_rgb(162, 185, 172),
+    Color32::from_rgb(124, 185, 245),
+    Color32::from_rgb(176, 158, 235),
+    Color32::from_rgb(237, 148, 169),
+    Color32::from_rgb(238, 189, 109),
+    Color32::from_rgb(98, 208, 205),
+    Color32::from_rgb(206, 208, 213),
+    Color32::from_rgb(217, 119, 87),
+];
+thread_local! {
+    static CLASSIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ACCENT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+pub fn set_classic(enabled: bool) {
+    CLASSIC.set(enabled);
+}
+fn radius(r: u8) -> u8 {
+    if CLASSIC.get() { r.min(3) } else { r }
+}
+pub fn accent() -> Color32 {
+    ACCENTS[ACCENT.get()]
+}
+pub fn accent_fill() -> Color32 {
+    if ACCENT.get() == 0 {
+        Color32::from_rgb(60, 73, 66)
+    } else {
+        PANEL.lerp_to_gamma(accent(), 60. / 255.)
+    }
+}
+pub fn chosen_fill() -> Color32 {
+    if ACCENT.get() == 0 {
+        Color32::from_rgb(84, 107, 95)
+    } else {
+        PANEL.lerp_to_gamma(accent(), 0.45)
+    }
+}
+pub fn apply_accent(ctx: &egui::Context, index: u8) {
+    ACCENT.set(usize::from(index).min(ACCENTS.len() - 1));
+    ctx.style_mut(|style| {
+        let v = &mut style.visuals;
+        v.selection.bg_fill = chosen_fill();
+        v.selection.stroke.color = accent();
+        v.widgets.active.bg_stroke.color = accent();
+        for item in [
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+            &mut v.widgets.hovered,
+        ] {
+            item.bg_fill = accent_fill();
+            item.weak_bg_fill = accent_fill();
+        }
+    });
+}
 pub const SAND: Color32 = Color32::from_rgb(201, 179, 138);
 pub const ROSE: Color32 = Color32::from_rgb(231, 108, 112);
-const MOTION_TIME: f32 = 0.13;
+pub(crate) const MOTION_TIME: f32 = 0.13;
 
 pub fn motion_preferences() -> Option<std::path::PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")
@@ -58,26 +109,32 @@ pub fn reveal(ctx: &egui::Context, id: egui::Id, visible: bool) -> f32 {
     ctx.animate_bool_with_easing(id, visible, egui::emath::easing::quadratic_out)
 }
 
+pub const STROKE_FEATHER_PX: f32 = 1.25;
+
 pub fn configure(ctx: &egui::Context) {
+    ctx.tessellation_options_mut(|o| {
+        o.feathering = true;
+        o.feathering_size_in_pixels = STROKE_FEATHER_PX;
+    });
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = WINDOW;
     visuals.override_text_color = Some(TEXT);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, MUTED.gamma_multiply(0.55));
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, FOCUS);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, accent());
     visuals.window_fill = RAISED;
     visuals.window_stroke = Stroke::new(1.0_f32, BORDER);
     visuals.faint_bg_color = PANEL;
     visuals.extreme_bg_color = SELECTED;
     visuals.widgets.inactive.bg_fill = SELECTED;
     visuals.widgets.inactive.weak_bg_fill = RAISED;
-    visuals.widgets.active.bg_fill = FOCUS_FILL;
-    visuals.widgets.active.weak_bg_fill = FOCUS_FILL;
-    visuals.widgets.hovered.bg_fill = FOCUS_FILL;
-    visuals.widgets.hovered.weak_bg_fill = FOCUS_FILL;
-    visuals.widgets.open.bg_fill = FOCUS_FILL;
-    visuals.widgets.open.weak_bg_fill = FOCUS_FILL;
-    visuals.selection.bg_fill = CHOSEN;
-    visuals.selection.stroke = Stroke::new(1.0_f32, FOCUS);
+    visuals.widgets.active.bg_fill = accent_fill();
+    visuals.widgets.active.weak_bg_fill = accent_fill();
+    visuals.widgets.hovered.bg_fill = accent_fill();
+    visuals.widgets.hovered.weak_bg_fill = accent_fill();
+    visuals.widgets.open.bg_fill = accent_fill();
+    visuals.widgets.open.weak_bg_fill = accent_fill();
+    visuals.selection.bg_fill = chosen_fill();
+    visuals.selection.stroke = Stroke::new(1.0_f32, accent());
     ctx.set_visuals(visuals);
     set_fonts(ctx);
 }
@@ -229,13 +286,13 @@ pub fn inset(rect: Rect, offset: (f32, f32), size: (f32, f32)) -> Rect {
 }
 
 pub fn fill(painter: &Painter, rect: Rect, rounding: u8, color: Color32) {
-    painter.rect_filled(rect, rounding, color);
+    painter.rect_filled(rect, radius(rounding), color);
 }
 
 pub fn outline(painter: &Painter, rect: Rect, rounding: u8, color: Color32) {
     painter.rect_stroke(
         rect,
-        rounding,
+        radius(rounding),
         Stroke::new(1.0_f32, color),
         StrokeKind::Inside,
     );

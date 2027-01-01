@@ -343,7 +343,7 @@ impl Playblast {
                         let part = progress as f32 / task.total.max(1) as f32;
                         section(ui, |ui| {
                             let percent = format!("{:.0}%", part * 100.0);
-                            heading(ui, &message, Some((&percent, FOCUS)));
+                            heading(ui, &message, Some((&percent, accent())));
                             let (bar, response) = ui.allocate_exact_size(
                                 egui::vec2(ui.available_width(), 6.0),
                                 egui::Sense::hover(),
@@ -641,9 +641,9 @@ fn format_choices(ui: &mut Ui, options: &mut Options) {
         let part = reveal(ui.ctx(), id, on);
         let painter = ui.painter();
         fill(painter, card, 6, SELECTED);
-        fill(painter, card, 6, CHOSEN.gamma_multiply(part));
+        fill(painter, card, 6, chosen_fill().gamma_multiply(part));
         let edge = if on {
-            FOCUS
+            accent()
         } else if lit {
             MUTED
         } else {
@@ -703,7 +703,7 @@ fn choices(ui: &mut Ui, options: &mut Options) -> Option<bool> {
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let format = options.format.names().0;
-            ui.label(egui::RichText::new(format).size(12.5).color(FOCUS));
+            ui.label(egui::RichText::new(format).size(12.5).color(accent()));
         });
     });
     ui.add(
@@ -770,7 +770,7 @@ fn sections(ui: &mut Ui, options: &mut Options) {
         heading(
             ui,
             tr("프레임 범위"),
-            Some((&count, if first <= last { FOCUS } else { ROSE })),
+            Some((&count, if first <= last { accent() } else { ROSE })),
         );
         range_choices(ui, options);
         let (first, last) = options.bounds();
@@ -839,10 +839,14 @@ fn output(ui: &mut Ui, options: &mut Options) {
     let format = options.format;
     let width = ui.available_width();
     if format.kind() == Kind::Sound {
-        heading(ui, tr("음질"), Some((tr("48 kHz · 스테레오"), FOCUS)));
+        heading(ui, tr("음질"), Some((tr("48 kHz · 스테레오"), accent())));
     } else {
         let [w, h] = options.result().whole;
-        heading(ui, tr("출력 설정"), Some((&format!("{w} × {h} px"), FOCUS)));
+        heading(
+            ui,
+            tr("출력 설정"),
+            Some((&format!("{w} × {h} px"), accent())),
+        );
         caption(ui, tr("해상도"));
         let resolutions = &Resolution::OPTIONS;
         controls::segments_over(ui, "size", width, options.resolution(), resolutions);

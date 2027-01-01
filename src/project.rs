@@ -56,10 +56,13 @@ struct Source {
     path: Option<PathBuf>,
     segment: Option<Segment>,
     file_name: String,
+    display_name: String,
+    name_edited: bool,
     folder: String,
     folder_edited: bool,
     board_position: Option<[f32; 2]>,
     board_edited: bool,
+    board_hidden: bool,
     /// A key shows until the next one, like in the C++ version; an empty one shows nothing.
     keys: BTreeMap<u32, Drawings>,
     notes: BTreeMap<u32, FrameNote>,
@@ -194,12 +197,17 @@ impl Project {
             sources.push(Source {
                 index: Some(index),
                 file_name: file_name.into(),
+                display_name: source["charonosDisplayName"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
                 path: found,
                 segment,
                 folder: source["folder"].as_str().unwrap_or_default().into(),
                 keys: read_keys(&source["annotations"]),
                 notes: read_notes(&source["notes"], &source["noteTitles"]),
                 bookmarks: read_bookmarks(&source["keyframes"]),
+                board_hidden: source["charonosBoardHidden"].as_bool().unwrap_or(false),
                 board_position: read_board_position(&source["charonosBoardPosition"]),
                 ..Default::default()
             });
@@ -343,6 +351,23 @@ impl Project {
         &self.folders
     }
 
+    pub fn display_name<'a>(&'a self, clip: &'a media::Clip) -> &'a str {
+        self.known(&clip.path)
+            .map(|source| source.display_name.as_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&clip.name)
+    }
+
+    pub fn rename_video(&mut self, path: &Path, name: &str) {
+        let source = self.source(path);
+        let name = name.trim();
+        if source.display_name != name {
+            source.display_name = name.into();
+            source.name_edited = true;
+            self.dirty = true;
+        }
+    }
+
     pub fn folder_of(&self, video: &Path) -> &str {
         self.known(video).map_or("", |source| &source.folder)
     }
@@ -415,6 +440,18 @@ impl Project {
         }
     }
 
+    pub fn board_hidden(&self, video: &Path) -> bool {
+        self.known(video).is_some_and(|s| s.board_hidden)
+    }
+    pub fn hide_card(&mut self, video: &Path, hide: bool) {
+        let source = self.source(video);
+        if source.board_hidden != hide {
+            source.board_hidden = hide;
+            source.board_edited = true;
+            self.dirty = true;
+        }
+    }
+
     pub fn board_position(&self, video: &Path) -> Option<[f32; 2]> {
         self.known(video)?.board_position
     }
@@ -478,17 +515,30 @@ impl Project {
 
     /// Frames where drawings start.
     /// Drawings of the keys before and after the shown one, the nearest first.
-    pub fn neighbours(&self, video: &Path, frame: u32) -> [Vec<&[Annotation]>; 2] {
+    pub fn neighbours(
+        &self,
+        video: &Path,
+        frame: u32,
+        limits: [usize; 2],
+    ) -> [Vec<&[Annotation]>; 2] {
         let Some(keys) = self.known(video).map(|source| &source.keys) else {
             return Default::default();
         };
         let shown = keys.range(..=frame).next_back().map_or(0, |(&key, _)| key);
         let drawn = |(_, drawings): (_, &'_ Drawings)| !drawings.is_empty();
         let before = keys.range(..shown).rev().filter(|&key| drawn(key));
-        let after = keys.range(frame + 1..).filter(|&key| drawn(key));
+        let after = keys
+            .range((std::ops::Bound::Excluded(frame), std::ops::Bound::Unbounded))
+            .filter(|&key| drawn(key));
         [
-            before.map(|(_, drawings)| drawings.as_slice()).collect(),
-            after.map(|(_, drawings)| drawings.as_slice()).collect(),
+            before
+                .take(limits[0])
+                .map(|(_, drawings)| drawings.as_slice())
+                .collect(),
+            after
+                .take(limits[1])
+                .map(|(_, drawings)| drawings.as_slice())
+                .collect(),
         ]
     }
 
@@ -712,6 +762,7 @@ impl Project {
         };
         for (index, source) in self.sources.iter().enumerate() {
             if !source.edited
+                && !source.name_edited
                 && !source.folder_edited
                 && !source.board_edited
                 && source.note_edits.is_empty()
@@ -726,11 +777,15 @@ impl Project {
                 continue;
             };
             let entry = &mut session["sources"][position];
+            if source.name_edited {
+                entry["charonosDisplayName"] = json!(source.display_name);
+            }
             if source.folder_edited {
                 entry["folder"] = json!(source.folder);
             }
             if source.board_edited {
                 entry["charonosBoardPosition"] = json!(source.board_position);
+                entry["charonosBoardHidden"] = json!(source.board_hidden);
             }
             for &frame in &source.note_edits {
                 let note = source.notes.get(&frame);
@@ -779,6 +834,7 @@ impl Project {
         }
         self.folders_edited = false;
         for source in &mut self.sources {
+            source.name_edited = false;
             source.folder_edited = false;
             source.board_edited = false;
             source.note_edits.clear();
@@ -1146,11 +1202,13 @@ mod tests {
             .expect("create empty folder");
         assert!(project.edit_folder(None, "review").is_err());
         project.move_video(&video.path, "Review");
+        project.rename_video(&video.path, "동작 #2");
         project
             .save(&path, std::slice::from_ref(&video))
             .expect("save");
         let mut project = Project::load(&path).expect("load");
         project.connect(&video.path);
+        assert_eq!(project.known(&video.path).unwrap().display_name, "동작 #2");
         assert_eq!(project.folders(), &["Review", "Empty"]);
         assert_eq!(project.folder_of(&video.path), "Review");
         project
@@ -1349,6 +1407,7 @@ mod tests {
         fs::write(&second.path, data[1]).expect("second clip");
         let mut project = Project::default();
         project.move_board_card(&first.path, [145.0, -70.0]);
+        project.hide_card(&first.path, true);
         project.set(&second.path, 8, Some(vec![dot()]));
         assert!(project.commit(&second.path, 8, None));
         let file = projects.join("검토.frvm");
@@ -1365,6 +1424,7 @@ mod tests {
         );
         linked.connect(&found[0]);
         assert_eq!(linked.board_position(&found[0]), Some([145.0, -70.0]));
+        assert!(linked.board_hidden(&found[0]));
         linked.connect(&found[1]);
         assert_eq!(linked.marks(&found[1]), [8]);
 

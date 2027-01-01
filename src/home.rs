@@ -254,7 +254,10 @@ impl Home {
         );
         for (index, (name, icon)) in [
             (tr("열기"), include_str!("../assets/folder.svg")),
-            (tr("새 프로젝트"), include_str!("../assets/file-plus.svg")),
+            (
+                tr("새 프로젝트"),
+                include_str!("../assets/deck/file-plus-corner.svg"),
+            ),
             (
                 tr("동영상 다운로드"),
                 include_str!("../assets/download.svg"),
@@ -387,9 +390,16 @@ fn start_button(ui: &mut Ui, rect: Rect, name: &str, icon: &'static str) -> Resp
     let lit = response.hovered() || response.has_focus();
     let painter = ui.painter();
     fill(painter, rect, 7, if lit { SELECTED } else { RAISED });
-    outline(painter, rect, 7, if lit { FOCUS } else { BORDER });
+    outline(painter, rect, 7, if lit { accent() } else { BORDER });
     let left = rect.left_center();
-    library::paint_svg(ui.ctx(), painter, left + vec2(24.0, 0.0), icon, 18.0, FOCUS);
+    library::paint_svg(
+        ui.ctx(),
+        painter,
+        left + vec2(24.0, 0.0),
+        icon,
+        18.0,
+        accent(),
+    );
     label(painter, left + vec2(45.0, 0.0), name, 14.0, STRONG);
     response
 }
@@ -443,7 +453,7 @@ impl Card {
         let painter = ui.painter();
         let lit = response.hovered() || response.has_focus();
         fill(painter, rect, 6, if lit { RAISED } else { PANEL });
-        outline(painter, rect, 6, if lit { FOCUS } else { BORDER });
+        outline(painter, rect, 6, if lit { accent() } else { BORDER });
         let frame = inset(rect, (8.0, 8.0), (72.0, 40.0));
         self.thumbnail(ui, frame, 4);
         let x = frame.right() + 13.0;
@@ -493,7 +503,7 @@ impl Card {
         }
         let frame = Rect::from_min_size(rect.min, vec2(size.x, size.x * 9.0 / 16.0));
         self.thumbnail(ui, frame, 8);
-        outline(painter, frame, 8, if lit { FOCUS } else { BORDER });
+        outline(painter, frame, 8, if lit { accent() } else { BORDER });
         if self.recent.videos > 0 {
             let badge = say("영상 {}개", &[&self.recent.videos]);
             let badge = painter.layout_no_wrap(badge, FontId::proportional(11.0), STRONG);

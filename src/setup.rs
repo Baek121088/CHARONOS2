@@ -107,6 +107,14 @@ impl Places {
         )
     }
 
+    fn registered_apps(&self) -> String {
+        format!(r"{}RegisteredApplications", self.keys)
+    }
+
+    fn capabilities(&self) -> String {
+        format!(r"{}CHARONOS\Capabilities", self.keys)
+    }
+
     fn class(&self, name: &str) -> String {
         format!(r"{}Classes\{name}", self.keys)
     }
@@ -275,10 +283,17 @@ fn register(program: &Path, choices: &Choices, places: &Places, size: usize) -> 
         system::set_text(&ending, "", PROJECT_TYPE)?;
     }
     if choices.videos {
+        let caps = places.capabilities();
+        system::set_text(&caps, "ApplicationName", update::NAME)?;
+        system::set_text(&caps, "ApplicationDescription", tr("동영상 재생 및 분석"))?;
+        system::set_text(&caps, "ApplicationIcon", &icon)?;
+        let formats = format!(r"{caps}\FileAssociations");
         for ending in media::video_extensions() {
             let list = places.class(&format!(r".{ending}\OpenWithProgids"));
             system::set_text(&list, VIDEO_TYPE, "")?;
+            system::set_text(&formats, &format!(".{ending}"), VIDEO_TYPE)?;
         }
+        system::set_text(&places.registered_apps(), update::NAME, &caps)?;
     }
     let entry = places.entry();
     let folder = choices.folder.to_string_lossy();
@@ -348,7 +363,13 @@ fn unregister(places: &Places) {
         let list = places.class(&format!(r".{ending}\OpenWithProgids"));
         system::remove_value(&list, VIDEO_TYPE);
     }
+    let apps = places.registered_apps();
+    let caps = places.capabilities();
+    if system::text(&apps, update::NAME).as_ref() == Some(&caps) {
+        system::remove_value(&apps, update::NAME);
+    }
     for key in [
+        caps,
         places.class(PROJECT_TYPE),
         places.class(VIDEO_TYPE),
         places.entry(),
@@ -486,6 +507,16 @@ mod tests {
         assert!(fs::read(&link).unwrap().starts_with(&[0x4c, 0, 0, 0]));
         assert_eq!(places.installed().as_ref(), Some(&choices.folder));
         assert_eq!(system::text(&ending, "").as_deref(), Some(PROJECT_TYPE));
+        let apps = places.registered_apps();
+        let caps = places.capabilities();
+        assert_eq!(system::text(&apps, update::NAME).as_ref(), Some(&caps));
+        let formats = format!(r"{caps}\FileAssociations");
+        for ext in media::video_extensions() {
+            assert_eq!(
+                system::text(&formats, &format!(".{ext}")).as_deref(),
+                Some(VIDEO_TYPE)
+            );
+        }
         let command = places.class(&format!(r"{PROJECT_TYPE}\shell\open\command"));
         let command = system::text(&command, "").unwrap();
         assert_eq!(command, format!("\"{}\" \"%1\"", program.display()));
@@ -520,6 +551,8 @@ mod tests {
         assert_eq!(fs::read(&own).unwrap(), b"mine");
         assert_eq!(system::text(&ending, "").as_deref(), Some(before));
         assert!(places.installed().is_none());
+        assert!(system::text(&apps, update::NAME).is_none());
+        assert!(system::text(&formats, ".mp4").is_none());
         system::remove_key(&format!(r"Software\{id}"));
         fs::remove_dir_all(root).unwrap();
     }

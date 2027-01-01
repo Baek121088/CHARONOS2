@@ -199,7 +199,7 @@ pub fn buttons<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
 
 pub fn button(ui: &mut Ui, text: &str, width: f32, kind: Kind) -> Response {
     let (ink, fill, stroke) = match kind {
-        Kind::Primary => (VIEWER, FOCUS, Stroke::NONE),
+        Kind::Primary => (VIEWER, accent(), Stroke::NONE),
         Kind::Danger => (STRONG, DANGER, Stroke::NONE),
         Kind::Plain => (TEXT, SELECTED, Stroke::NONE),
     };

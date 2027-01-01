@@ -75,6 +75,11 @@ enum Layout {
     Board,
 }
 
+// Quantize zoom so small wheel movements don't repeatedly invalidate the frame cache.
+fn preview_size(points: f32, density: f32) -> u32 {
+    ((points * density).clamp(128.0, 32768.0).ceil() as u32).next_power_of_two()
+}
+
 impl Layout {
     fn dimensions(self) -> (usize, usize) {
         match self {
@@ -88,6 +93,7 @@ impl Layout {
 
 #[derive(Default)]
 struct FolderEdit {
+    clip: Option<usize>,
     original: Option<String>,
     name: String,
     error: Option<&'static str>,
@@ -101,10 +107,18 @@ struct NoteEdit {
     focus_body: bool,
 }
 
+#[derive(Clone, Copy)]
+enum LibraryRow {
+    Folders(usize),
+    Clips(usize, Option<usize>),
+    Empty,
+}
+
 enum FolderAction {
     Browse(Option<String>),
     Expand(String),
     Rename(String),
+    RenameClip(usize),
     Delete(String),
     Move(usize, String),
 }
@@ -192,6 +206,8 @@ fn card_size(aspect: f32) -> egui::Vec2 {
 struct Board {
     camera: Camera,
     positions: HashMap<usize, egui::Vec2>,
+    hidden: HashSet<usize>,
+    selected: Option<usize>,
     /// Where the pointer has the moved card, before it catches an edge.
     held: egui::Vec2,
 }
@@ -219,7 +235,7 @@ impl Board {
         let mut best = [reach; 2];
         let mut by = egui::Vec2::ZERO;
         for (other, &aspect) in aspects.iter().enumerate() {
-            if other == index {
+            if other == index || self.hidden.contains(&other) {
                 continue;
             }
             let center = self.position(other);
@@ -258,12 +274,16 @@ enum PendingAction {
 }
 
 pub struct Prototype {
-    selection_icon: Option<TextureHandle>,
     /// The first screen, until something is opened or started.
     home: Option<Home>,
     recent_file: Option<PathBuf>,
     births: Births,
     library_view: library::View,
+    library_rows: Vec<LibraryRow>,
+    indexed_library: Option<(usize, usize, bool)>,
+    compare_pair: [usize; 2],
+    quad: [usize; 4],
+    channels: HashMap<usize, Color32>,
     source: usize,
     /// The video whose drawings are being changed; mostly the source itself.
     marked: usize,
@@ -278,8 +298,10 @@ pub struct Prototype {
     library_folder: Option<String>,
     expanded_folders: HashSet<String>,
     view_camera: Camera,
+    scrub: Option<crate::scrub::Scrub>,
     board: Board,
     board_stage: Rect,
+    preview_limit: u32,
     folder_edit: Option<FolderEdit>,
     package_save: Option<mpsc::Receiver<PackageSave>>,
     import_folders: HashMap<PathBuf, String>,
@@ -303,6 +325,8 @@ pub struct Prototype {
     settings_file: Option<PathBuf>,
     settings: Settings,
     /// What the file holds.
+    deck_editor: Option<crate::deck::Editor>,
+    applied_opacity: u8,
     settings_kept: Settings,
     settings_window: settings::Window,
     settings_error: bool,
@@ -338,11 +362,15 @@ impl Prototype {
         movies.volume = settings.volume;
         let timeline = Timeline::repeating(settings.repeat);
         let mut app = Self {
-            selection_icon: selection_icon(ctx),
             home: None,
             recent_file: home::recent_file(),
             births: Births::default(),
             library_view: library::View::default(),
+            library_rows: Vec::new(),
+            indexed_library: None,
+            compare_pair: [0, 1],
+            quad: [0, 1, 2, 3],
+            channels: HashMap::new(),
             source: 0,
             marked: 0,
             tool: 0,
@@ -356,8 +384,10 @@ impl Prototype {
             library_folder: None,
             expanded_folders: HashSet::new(),
             view_camera: Camera::default(),
+            scrub: None,
             board: Board::default(),
             board_stage: Rect::NOTHING,
+            preview_limit: u32::MAX,
             folder_edit: None,
             package_save: None,
             import_folders: HashMap::new(),
@@ -376,6 +406,8 @@ impl Prototype {
             pinned: false,
             settings_file,
             annotation_visible: settings.new_drawings,
+            deck_editor: None,
+            applied_opacity: 100,
             settings_kept: settings.clone(),
             settings,
             settings_window: settings::Window::default(),
@@ -485,7 +517,9 @@ impl Prototype {
             .movies
             .clips
             .get(self.source)
-            .map_or(tr("새 프로젝트"), |clip| clip.name.as_str())
+            .map_or(tr("새 프로젝트"), |clip| {
+                self.drawings.display_name(clip)
+            })
             .to_owned();
         if self.drawings.dirty {
             project.push_str(" •");
@@ -575,6 +609,8 @@ impl Prototype {
         );
         let empty = self.movies.clips.is_empty();
         self.dock.timeline_share = reveal(ui.ctx(), ui.id().with("timeline"), !empty);
+        self.dock.legacy = self.settings.timeline_style == 2;
+        self.dock.compact = self.settings.timeline_style == 1 || self.dock.is_focused();
         let rects = self.dock.layout(ui, body);
         for (panel, rect) in Panel::ALL.into_iter().zip(rects) {
             if let Some(rect) = rect {
@@ -593,7 +629,7 @@ impl Prototype {
             pos2(area.right(), footer_top),
             BORDER,
         );
-        painter.circle_filled(pos2(area.left() + 16.0, footer_top + 13.0), 2.5, FOCUS);
+        painter.circle_filled(pos2(area.left() + 16.0, footer_top + 13.0), 2.5, accent());
         let status_rect = inset(
             area,
             (25.0, footer_top - area.top()),
@@ -654,6 +690,11 @@ impl Prototype {
     }
 
     fn dialogs(&mut self, ctx: &Context, area: Rect) {
+        if let Some(editor) = &mut self.deck_editor
+            && editor.show(ctx, &mut self.settings.deck)
+        {
+            self.deck_editor = None;
+        }
         self.edit_folder(ctx);
         self.note_dialog(ctx);
         self.save_dialog(ctx);
@@ -726,7 +767,11 @@ impl Prototype {
     }
 
     fn in_dialog(&self) -> bool {
-        self.settings_open || self.about_open || self.downloader.open || self.playblast.is_open()
+        self.deck_editor.is_some()
+            || self.settings_open
+            || self.about_open
+            || self.downloader.open
+            || self.playblast.is_open()
     }
 
     /// Leave the open project, after asking about unsaved changes.
@@ -748,6 +793,7 @@ impl Prototype {
                 self.close_project();
                 self.set_full(false, ctx);
                 self.dock.focus(false);
+                self.indexed_library = None;
                 self.drawings = Project::default();
                 self.births = Births::default();
                 self.home = Some(Home::new(self.recent_file.clone(), ctx));
@@ -810,7 +856,6 @@ impl Prototype {
             self.movies.volume = now.volume;
         }
         if now.repeat != before.repeat {
-            self.timeline.repeats = now.repeat;
             self.timeline.repeat = now.repeat;
         }
         if now.line_width != before.line_width {
@@ -905,6 +950,9 @@ impl Prototype {
         ui.set_clip_rect(area.intersect(parent.clip_rect()));
         match panel {
             Panel::Media => self.project(&mut ui, area),
+            Panel::Deck => {
+                self.quick_actions(&mut ui, area, false, floating);
+            }
             Panel::Tools => {
                 let horizontal = if floating {
                     !self.dock.upright_tools()
@@ -951,6 +999,8 @@ impl Prototype {
             playblast: false,
             export: false,
         };
+        self.timeline.compact = self.dock.compact && area.width() >= 465.;
+        self.timeline.classic = self.settings.timeline_style == 2;
         self.timeline.show(
             ui,
             area,
@@ -970,6 +1020,32 @@ impl Prototype {
         } else if modes.export {
             self.open_export(ui.ctx());
         }
+    }
+
+    fn quick_actions(&mut self, ui: &mut Ui, area: Rect, nested: bool, floating: bool) -> f32 {
+        let editing = self.deck_editor.is_some();
+        let (deck_height, run) =
+            self.settings
+                .deck
+                .show(ui, area, &mut self.deck_editor, nested, floating);
+        if let Some(command) = run {
+            if command.is_general() {
+                self.general_command(command, ui.ctx());
+            } else {
+                self.command(command, ui.ctx());
+            }
+        }
+        if nested && deck_height > 0. {
+            self.dock.handle(
+                ui,
+                Panel::Deck,
+                area.with_min_y(area.bottom() - deck_height),
+            );
+        }
+        if floating && ((!editing && self.deck_editor.is_some()) || run.is_some()) {
+            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+        }
+        deck_height
     }
 
     fn project(&mut self, ui: &mut Ui, area: Rect) {
@@ -997,6 +1073,12 @@ impl Prototype {
             }
         }
 
+        let deck_height = if self.dock.place(Panel::Deck) == Place::UnderMedia {
+            self.quick_actions(ui, area, true, false)
+        } else {
+            0.
+        };
+        let area = area.with_max_y(area.bottom() - deck_height);
         let footer_top = area.bottom() - 35.0;
         line(
             &painter,
@@ -1031,12 +1113,39 @@ impl Prototype {
             .as_deref()
             .filter(|_| grid)
             .unwrap_or_default();
-        let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
-        for (index, clip) in self.movies.clips.iter().enumerate() {
-            groups
-                .entry(self.drawings.folder_of(&clip.path))
-                .or_default()
-                .push(index);
+        // Imports append. Folder edits and navigation explicitly invalidate this index.
+        let key = (self.movies.clips.len(), folders.len(), grid);
+        if self.indexed_library != Some(key) {
+            let rows = &mut self.library_rows;
+            rows.clear();
+            let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
+            for (index, clip) in self.movies.clips.iter().enumerate() {
+                groups
+                    .entry(self.drawings.folder_of(&clip.path))
+                    .or_default()
+                    .push(index);
+            }
+            if current.is_empty() {
+                for i in (0..folders.len()).step_by(if grid { 2 } else { 1 }) {
+                    rows.push(LibraryRow::Folders(i));
+                    if !grid
+                        && self.expanded_folders.contains(&folders[i])
+                        && let Some(children) = groups.get(folders[i].as_str())
+                    {
+                        rows.extend(children.iter().map(|&i| LibraryRow::Clips(i, None)));
+                    }
+                }
+            }
+            if let Some(clips) = groups.get(current) {
+                rows.extend(
+                    clips
+                        .chunks(if grid { 2 } else { 1 })
+                        .map(|pair| LibraryRow::Clips(pair[0], pair.get(1).copied())),
+                );
+            } else if !current.is_empty() {
+                rows.push(LibraryRow::Empty);
+            }
+            self.indexed_library = Some(key);
         }
         let mut item_top = area.top() + DOCK_HEADER_HEIGHT + 5.0;
         let mut action = None;
@@ -1077,161 +1186,173 @@ impl Prototype {
                 .layout(egui::Layout::top_down(egui::Align::Min)),
             |ui| {
                 ui.set_clip_rect(list);
+                let width = (list.width() - ui.spacing().item_spacing.x - 8.0) / 2.0;
+                let size = vec2(width, width * 9.0 / 16.0 + 21.0);
                 egui::ScrollArea::vertical()
                     .id_salt(("media", current, grid))
                     .max_height(list.height())
-                    .show(ui, |ui| {
-                        let width = (list.width() - ui.spacing().item_spacing.x - 8.0) / 2.0;
-                        let size = vec2(width, width * 9.0 / 16.0 + 21.0);
-                        let show_clip =
-                            |ui: &mut Ui,
-                             index: usize,
-                             folder: &str,
-                             action: &mut Option<FolderAction>,
-                             selected: &mut usize,
-                             thumbnails: &mut Vec<usize>| {
-                                let name = &self.movies.clips[index].name;
-                                let active = self.source == index;
-                                let key = clip_key(&self.movies.clips[index].path);
-                                let response = self.births.show(ui, &key, |ui| {
-                                    if grid {
-                                        let texture = self.movies.thumbnail(index);
-                                        library::tile(ui, name, texture, size, active, false)
-                                    } else {
-                                        let icon = if folder.is_empty() {
-                                            library::Icon::Clip
+                    .show_rows(
+                        ui,
+                        if grid { size.y } else { 24.0 },
+                        self.library_rows.len(),
+                        |ui, range| {
+                            let show_clip =
+                                |ui: &mut Ui,
+                                 index: usize,
+                                 folder: &str,
+                                 action: &mut Option<FolderAction>,
+                                 selected: &mut usize,
+                                 thumbnails: &mut Vec<usize>| {
+                                    let name =
+                                        self.drawings.display_name(&self.movies.clips[index]);
+                                    let active = self.source == index;
+                                    let key = clip_key(&self.movies.clips[index].path);
+                                    let response = self.births.show(ui, &key, |ui| {
+                                        if grid {
+                                            let texture = self.movies.thumbnail(index);
+                                            library::tile(ui, name, texture, size, active, false)
                                         } else {
-                                            library::Icon::ChildClip
-                                        };
-                                        library::row(ui, name, active, icon)
-                                    }
-                                });
-                                if response.clicked() {
-                                    *selected = index;
-                                }
-                                if !ui.is_rect_visible(response.rect) {
-                                    return;
-                                }
-                                response.dnd_set_drag_payload(library::MediaDrag(index));
-                                if grid && !self.timeline.playing {
-                                    thumbnails.push(index);
-                                }
-                                menu::attach(ui, &response, |ui| {
-                                    let clip = &self.movies.clips[index];
-                                    menu::header(ui, &clip.name, "");
-                                    if menu::item(ui, tr("재생 대상으로 선택")) {
-                                        *selected = index;
-                                        return true;
-                                    }
-                                    if menu::item(ui, tr("파일 경로 복사")) {
-                                        let path = clip.path.to_string_lossy().into_owned();
-                                        ui.ctx().copy_text(path);
-                                        return true;
-                                    }
-                                    let any = !folders.is_empty();
-                                    menu::list(ui, tr("폴더로 이동"), "", any, |ui| {
-                                        let mut moved = false;
-                                        for name in std::iter::once("")
-                                            .chain(folders.iter().map(String::as_str))
-                                        {
-                                            let title = if name.is_empty() {
-                                                tr("미디어 루트")
+                                            let icon = if folder.is_empty() {
+                                                library::Icon::Clip
                                             } else {
-                                                name
+                                                library::Icon::ChildClip
                                             };
-                                            let here = name == folder;
-                                            let row = Row::new(title).ticked(here).show(ui);
-                                            if row.clicked() {
-                                                moved = true;
-                                                if !here {
-                                                    *action = Some(FolderAction::Move(
-                                                        index,
-                                                        name.to_owned(),
-                                                    ));
+                                            library::row(ui, name, active, icon)
+                                        }
+                                    });
+                                    if response.clicked() {
+                                        *selected = index;
+                                    }
+                                    if !ui.is_rect_visible(response.rect) {
+                                        return;
+                                    }
+                                    response.dnd_set_drag_payload(library::MediaDrag(index));
+                                    if grid && !self.timeline.playing {
+                                        thumbnails.push(index);
+                                    }
+                                    menu::attach(ui, &response, |ui| {
+                                        let clip = &self.movies.clips[index];
+                                        menu::header(ui, name, "");
+                                        if menu::item(ui, tr("재생 대상으로 선택")) {
+                                            *selected = index;
+                                            return true;
+                                        }
+                                        if menu::item(ui, tr("이름 바꾸기")) {
+                                            *action = Some(FolderAction::RenameClip(index));
+                                            return true;
+                                        }
+                                        if menu::item(ui, tr("파일 경로 복사")) {
+                                            let path = clip.path.to_string_lossy().into_owned();
+                                            ui.ctx().copy_text(path);
+                                            return true;
+                                        }
+                                        let any = !folders.is_empty();
+                                        menu::list(ui, tr("폴더로 이동"), "", any, |ui| {
+                                            let mut moved = false;
+                                            for name in std::iter::once("")
+                                                .chain(folders.iter().map(String::as_str))
+                                            {
+                                                let title = if name.is_empty() {
+                                                    tr("미디어 루트")
+                                                } else {
+                                                    name
+                                                };
+                                                let here = name == folder;
+                                                let row = Row::new(title).ticked(here).show(ui);
+                                                if row.clicked() {
+                                                    moved = true;
+                                                    if !here {
+                                                        *action = Some(FolderAction::Move(
+                                                            index,
+                                                            name.to_owned(),
+                                                        ));
+                                                    }
                                                 }
                                             }
+                                            moved
+                                        })
+                                    });
+                                };
+                            for &row in &self.library_rows[range] {
+                                let mut draw = |ui: &mut Ui| match row {
+                                    LibraryRow::Folders(first) => {
+                                        for name in folders.iter().skip(first).take(if grid {
+                                            2
+                                        } else {
+                                            1
+                                        }) {
+                                            let response =
+                                                self.births.show(ui, &folder_key(name), |ui| {
+                                                    if grid {
+                                                        library::tile(
+                                                            ui, name, None, size, false, true,
+                                                        )
+                                                    } else {
+                                                        library::folder_row(
+                                                            ui,
+                                                            name,
+                                                            self.expanded_folders.contains(name),
+                                                        )
+                                                    }
+                                                });
+                                            self.media_folder_control(
+                                                ui,
+                                                &response,
+                                                name,
+                                                grid,
+                                                &mut action,
+                                            );
                                         }
-                                        moved
-                                    })
-                                });
-                            };
-                        if grid && current.is_empty() {
-                            for row in folders.chunks(2) {
-                                ui.horizontal(|ui| {
-                                    for name in row {
-                                        let response =
-                                            self.births.show(ui, &folder_key(name), |ui| {
-                                                library::tile(ui, name, None, size, false, true)
-                                            });
-                                        self.media_folder_control(
-                                            ui,
-                                            &response,
-                                            name,
-                                            true,
-                                            &mut action,
+                                    }
+                                    LibraryRow::Clips(first, second) => {
+                                        for index in std::iter::once(first).chain(second) {
+                                            let folder = self
+                                                .drawings
+                                                .folder_of(&self.movies.clips[index].path);
+                                            show_clip(
+                                                ui,
+                                                index,
+                                                folder,
+                                                &mut action,
+                                                &mut selected,
+                                                &mut thumbnails,
+                                            );
+                                        }
+                                    }
+                                    LibraryRow::Empty => {
+                                        ui.label(
+                                            egui::RichText::new(tr("빈 폴더"))
+                                                .size(11.0)
+                                                .color(MUTED),
                                         );
                                     }
-                                });
-                            }
-                        } else if !grid {
-                            for name in folders {
-                                let expanded = self.expanded_folders.contains(name);
-                                let response = self.births.show(ui, &folder_key(name), |ui| {
-                                    library::folder_row(ui, name, expanded)
-                                });
-                                self.media_folder_control(ui, &response, name, false, &mut action);
-                                if expanded {
-                                    for &index in groups.get(name.as_str()).into_iter().flatten() {
-                                        show_clip(
-                                            ui,
-                                            index,
-                                            name,
-                                            &mut action,
-                                            &mut selected,
-                                            &mut thumbnails,
-                                        );
-                                    }
+                                };
+                                if grid {
+                                    ui.horizontal(draw);
+                                } else {
+                                    draw(ui);
                                 }
                             }
-                        }
-                        let visible = groups.get(current).map_or(&[][..], Vec::as_slice);
-                        if grid {
-                            for row in visible.chunks(2) {
-                                ui.horizontal(|ui| {
-                                    for &index in row {
-                                        show_clip(
-                                            ui,
-                                            index,
-                                            current,
-                                            &mut action,
-                                            &mut selected,
-                                            &mut thumbnails,
-                                        );
-                                    }
-                                });
-                            }
-                        } else {
-                            for &index in visible {
-                                show_clip(
-                                    ui,
-                                    index,
-                                    "",
-                                    &mut action,
-                                    &mut selected,
-                                    &mut thumbnails,
-                                );
-                            }
-                        }
-                        if !current.is_empty() && visible.is_empty() {
-                            ui.label(egui::RichText::new(tr("빈 폴더")).size(11.0).color(MUTED));
-                        }
-                    });
+                        },
+                    );
             },
         );
         for index in thumbnails {
             self.movies.request_thumbnail(index, ui.ctx());
         }
+        if self.layout == Layout::Board
+            && selected != self.source
+            && self.board.hidden.contains(&selected)
+        {
+            self.put_card(
+                selected,
+                -self.board.camera.offset / self.board.camera.scale,
+            );
+        }
         self.select_source(selected);
+        if action.is_some() {
+            self.indexed_library = None;
+        }
         match action {
             Some(FolderAction::Browse(folder)) => self.library_folder = folder,
             Some(FolderAction::Expand(name)) => {
@@ -1239,8 +1360,17 @@ impl Prototype {
                     self.expanded_folders.insert(name);
                 }
             }
+            Some(FolderAction::RenameClip(index)) => {
+                self.folder_edit = Some(FolderEdit {
+                    clip: Some(index),
+                    name: self.source_name(index).to_owned(),
+                    focus: true,
+                    ..Default::default()
+                });
+            }
             Some(FolderAction::Rename(name)) => {
                 self.folder_edit = Some(FolderEdit {
+                    clip: None,
                     original: Some(name.clone()),
                     name,
                     error: None,
@@ -1305,13 +1435,17 @@ impl Prototype {
         let creating = edit.original.is_none();
         let unnamed = self.drawings.new_folder_name();
         let modal = dialog::show(ctx, "edit media folder", 376.0, |ui| {
-            let (title, confirm) = if creating {
+            let (title, confirm) = if edit.clip.is_some() {
+                (tr("이름 바꾸기"), tr("확인"))
+            } else if creating {
                 (tr("폴더 만들기"), tr("만들기"))
             } else {
                 (tr("폴더 이름 바꾸기"), tr("확인"))
             };
             dialog::title(ui, title);
-            let hint = if creating {
+            let hint = if let Some(index) = edit.clip {
+                &self.movies.clips[index].name
+            } else if creating {
                 &unnamed
             } else {
                 tr("폴더 이름")
@@ -1341,6 +1475,17 @@ impl Prototype {
         if cancel || modal.should_close() {
             self.folder_edit = None;
         } else if save {
+            if let Some(index) = edit.clip {
+                let clip = &self.movies.clips[index];
+                let alias = if edit.name.trim() == clip.name {
+                    ""
+                } else {
+                    &edit.name
+                };
+                self.drawings.rename_video(&clip.path, alias);
+                self.folder_edit = None;
+                return;
+            }
             if creating && edit.name.trim().is_empty() {
                 edit.name = unnamed;
             }
@@ -1349,6 +1494,7 @@ impl Prototype {
                 .edit_folder(edit.original.as_deref(), &edit.name)
             {
                 Ok(()) => {
+                    self.indexed_library = None;
                     if let Some(old) = &edit.original {
                         if self.expanded_folders.remove(old) {
                             self.expanded_folders.insert(edit.name.trim().to_owned());
@@ -1377,6 +1523,22 @@ impl Prototype {
         }
     }
 
+    fn comparison(&self) -> &[usize] {
+        match self.layout {
+            Layout::Compare => &self.compare_pair,
+            Layout::Quad => &self.quad,
+            _ => &[],
+        }
+    }
+
+    fn comparison_mut(&mut self) -> &mut [usize] {
+        match self.layout {
+            Layout::Compare => &mut self.compare_pair,
+            Layout::Quad => &mut self.quad,
+            _ => &mut [],
+        }
+    }
+
     fn select_source(&mut self, selected: usize) {
         if selected == self.source {
             return;
@@ -1386,6 +1548,11 @@ impl Prototype {
         // Several videos stay where they are: only the chosen one changes.
         if self.layout == Layout::Single {
             self.view_camera = Camera::default();
+        }
+        if !self.comparison().contains(&selected)
+            && let Some(slot) = self.comparison().iter().position(|&i| i == self.source)
+        {
+            self.comparison_mut()[slot] = selected;
         }
         self.source = selected;
         self.marked = selected;
@@ -1399,20 +1566,34 @@ impl Prototype {
             self.view_camera = Camera::default();
         }
         self.layout = layout;
+        if !self.comparison().is_empty() && !self.comparison().contains(&self.source) {
+            self.comparison_mut()[0] = self.source;
+        }
     }
 
     fn preview_sources(&self, count: usize) -> Vec<usize> {
         let mut sources = vec![self.source];
+        if !self.comparison().is_empty() {
+            sources.extend(
+                self.comparison()
+                    .iter()
+                    .copied()
+                    .filter(|&index| index < count && index != self.source),
+            );
+            return sources;
+        }
         let others = (0..count).filter(|&index| index != self.source);
         if self.layout == Layout::Board {
+            if self.board.hidden.contains(&self.source) {
+                return Vec::new();
+            }
             sources.extend(others.filter(|&index| {
-                self.board
-                    .card(self.board_stage, index, self.aspect_of(index))
-                    .intersects(self.board_stage)
+                !self.board.hidden.contains(&index)
+                    && self
+                        .board
+                        .card(self.board_stage, index, self.aspect_of(index))
+                        .intersects(self.board_stage)
             }));
-        } else {
-            let (columns, rows) = self.layout.dimensions();
-            sources.extend(others.take(columns * rows - 1));
         }
         sources
     }
@@ -1426,11 +1607,17 @@ impl Prototype {
         if count == 0 {
             return;
         }
-        let bounds = (0..count).fold(Rect::NOTHING, |bounds, index| {
-            let position = self.board.position(index).to_pos2();
-            let size = card_size(self.aspect_of(index));
-            bounds.union(Rect::from_center_size(position, size))
-        });
+        let bounds = (0..count).filter(|i| !self.board.hidden.contains(i)).fold(
+            Rect::NOTHING,
+            |bounds, index| {
+                let position = self.board.position(index).to_pos2();
+                let size = card_size(self.aspect_of(index));
+                bounds.union(Rect::from_center_size(position, size))
+            },
+        );
+        if !bounds.is_positive() {
+            return;
+        }
         let available = self.board_stage.shrink(14.0);
         let scale = (available.width() / bounds.width())
             .min(available.height() / bounds.height())
@@ -1523,34 +1710,37 @@ impl Prototype {
                         ui.painter(),
                         tool,
                         5,
-                        if selected { FOCUS_FILL } else { RAISED },
+                        if selected { accent_fill() } else { RAISED },
                     );
                 }
                 if lasso {
                     let scale = (tool.width() / 23.0).min(1.05);
-                    let color = if selected { FOCUS } else { TEXT };
+                    let color = if selected { accent() } else { TEXT };
                     paint_lasso(
                         ui.painter(),
                         tool.center(),
                         scale,
                         Stroke::new(1.4 * scale, color),
                     );
-                } else if index == 0
-                    && let Some(texture) = &self.selection_icon
-                {
-                    let symbol = Rect::from_center_size(
-                        tool.center(),
-                        egui::Vec2::splat((tool.width() * 0.73).min(18.0)),
-                    );
-                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                    ui.painter().image(
-                        texture.id(),
-                        symbol,
-                        uv,
-                        if selected { FOCUS } else { TEXT },
-                    );
                 } else {
-                    tool_icon(ui.painter(), tool, index, selected);
+                    let svg = match index {
+                        0 => include_str!("../assets/select.svg"),
+                        1 => include_str!("../assets/deck/brush.svg"),
+                        2 => include_str!("../assets/deck/eraser.svg"),
+                        3 => include_str!("../assets/deck/type.svg"),
+                        4 => include_str!("../assets/deck/move-up-right.svg"),
+                        5 => include_str!("../assets/line.svg"),
+                        6 => include_str!("../assets/deck/square.svg"),
+                        _ => include_str!("../assets/deck/circle.svg"),
+                    };
+                    library::paint_svg(
+                        ui.ctx(),
+                        ui.painter(),
+                        tool.center(),
+                        svg,
+                        17.,
+                        if selected { accent() } else { TEXT },
+                    );
                 }
                 response.clone()
             });
@@ -1647,13 +1837,21 @@ impl Prototype {
             ui.memory_mut(|memory| memory.toggle_popup(popup));
         }
         let open = ui.memory(|memory| memory.is_popup_open(popup));
+        if !open {
+            self.onion.reset_menu();
+        }
         self.tools_popup |= open;
         motion::tap(ui, button.id.with("press"), |ui| {
             let on = self.onion.on;
             if on || open || button.hovered() || button.has_focus() {
-                fill(ui.painter(), rect, 5, if on { FOCUS_FILL } else { RAISED });
+                fill(
+                    ui.painter(),
+                    rect,
+                    5,
+                    if on { accent_fill() } else { RAISED },
+                );
             }
-            let ink = if on { FOCUS } else { TEXT };
+            let ink = if on { accent() } else { TEXT };
             let scale = (rect.width() / 23.0).min(1.05);
             onion::paint_icon(ui.painter(), rect.center(), scale, ink);
             button.clone()
@@ -1674,7 +1872,7 @@ impl Prototype {
                 |ui| {
                     ui.set_width(TOOL_MENU);
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    self.onion.menu(ui);
+                    self.onion.menu(ui, &mut self.settings.onion_tints);
                 },
             );
         });
@@ -1995,100 +2193,201 @@ impl Prototype {
     }
 
     /// Invite the first video of a project.
-    fn empty_viewer(&mut self, ui: &mut Ui, area: Rect) {
-        let painter = ui.painter().clone();
-        let center = area.center();
-        if self.movies.pending != 0 {
-            let spinner = Rect::from_center_size(center - vec2(0.0, 18.0), vec2(26.0, 26.0));
-            ui.put(spinner, egui::Spinner::new().size(26.0).color(FOCUS));
-            let font = FontId::proportional(13.0);
-            let at = center + vec2(0.0, 18.0);
-            painter.text(
-                at,
-                Align2::CENTER_CENTER,
-                tr("영상을 불러오는 중"),
-                font,
-                MUTED,
-            );
-            return;
-        }
-        let over = ui.input(|input| !input.raw.hovered_files.is_empty());
-        let size = vec2(380.0, 226.0).min(area.size() - vec2(24.0, 24.0));
-        let zone = Rect::from_center_size(center, size);
-        if over {
-            fill(&painter, zone, 12, FOCUS_FILL.gamma_multiply(0.45));
-        }
-        let color = if over { FOCUS } else { SELECTED };
-        let corners = [
-            zone.left_top(),
-            zone.right_top(),
-            zone.right_bottom(),
-            zone.left_bottom(),
-            zone.left_top(),
-        ];
-        painter.extend(egui::Shape::dashed_line(
-            &corners,
-            Stroke::new(1.2_f32, color),
-            7.0,
-            6.0,
-        ));
-        let icon = include_str!("../assets/file-plus.svg");
-        library::paint_svg(
-            ui.ctx(),
-            &painter,
-            center - vec2(0.0, 66.0),
-            icon,
-            36.0,
-            FOCUS,
-        );
-        for (text, y, size, color) in [
-            (tr("첫 영상을 추가하세요"), -21.0, 17.0, STRONG),
-            (tr("파일을 여기로 끌어다 놓아도 됩니다"), 5.0, 12.5, MUTED),
-        ] {
-            let font = FontId::proportional(size);
-            painter.text(
-                center + vec2(0.0, y),
-                Align2::CENTER_CENTER,
-                text,
-                font,
-                color,
-            );
-        }
-        let button = Rect::from_center_size(center + vec2(0.0, 58.0), vec2(118.0, 33.0));
-        let add = ui
-            .scope_builder(egui::UiBuilder::new().max_rect(button), |ui| {
-                dialog::button(ui, tr("영상 추가"), 118.0, dialog::Kind::Primary)
-            })
-            .inner;
-        if add.clicked() {
-            self.open_picker(ui.ctx());
-        }
-    }
-
     fn viewer(&mut self, ui: &mut Ui, area: Rect) {
         let painter = ui.painter().clone();
         fill(&painter, area, 0, VIEWER);
         if self.movies.clips.is_empty() {
-            self.empty_viewer(ui, area);
+            if self.movies.pending != 0 {
+                let spinner =
+                    Rect::from_center_size(area.center() - vec2(0.0, 18.0), vec2(26.0, 26.0));
+                ui.put(spinner, egui::Spinner::new().size(26.0).color(accent()));
+                painter.text(
+                    area.center() + vec2(0.0, 18.0),
+                    Align2::CENTER_CENTER,
+                    tr("영상을 불러오는 중"),
+                    FontId::proportional(13.0),
+                    MUTED,
+                );
+            }
             return;
         }
         let stage = area.shrink(if self.full.is_some() { 0.0 } else { 13.0 });
+        let allowed = self.takes_camera() && self.canvas.is_idle();
+        let scrubbing =
+            crate::scrub::Scrub::update(&mut self.scrub, ui, area, &mut self.timeline, allowed);
         if self.layout == Layout::Board {
             self.board_stage = stage;
-            self.board_view(ui, stage);
+            self.board_view(ui, stage, scrubbing);
             self.paint_hint(ui, stage);
             return;
         }
-        if self.takes_camera() {
+        if !scrubbing && self.takes_camera() {
             self.view_camera.input(ui, stage);
         }
         let tiles = self.tiles(stage, ui.ctx().pixels_per_point());
+        self.preview_limit = if tiles.len() > 1 {
+            let largest = tiles
+                .iter()
+                .map(|(_, rect)| rect.width().max(rect.height()))
+                .fold(0.0_f32, f32::max);
+            preview_size(largest, ui.ctx().pixels_per_point())
+        } else {
+            u32::MAX
+        };
         let painter = painter.with_clip_rect(stage);
         for &(source, tile) in &tiles {
             self.paint_source(&painter, tile, source);
         }
-        self.annotate(ui, stage, &tiles, true);
+        let comparing = !self.comparison().is_empty();
+        let mut change = None;
+        let mut over_label = false;
+        if comparing {
+            for (slot, &(index, tile)) in tiles.iter().enumerate() {
+                let visible = tile.intersect(stage);
+                if !visible.is_positive() {
+                    continue;
+                }
+                // Include the letterbox above and below each picture in its drop zone.
+                let mut zone = stage;
+                if slot % 2 == 1 {
+                    zone.min.x = visible.left();
+                } else if slot + 1 < tiles.len() {
+                    zone.max.x = visible.right();
+                }
+                if slot >= 2 {
+                    zone.min.y = visible.top();
+                } else if tiles.len() > 2 {
+                    zone.max.y = visible.bottom();
+                }
+                let target = ui.interact(
+                    zone,
+                    ui.id().with(("compare drop", slot)),
+                    egui::Sense::hover(),
+                );
+                if target.dnd_hover_payload::<library::MediaDrag>().is_some() {
+                    fill(&painter, visible, 3, accent().gamma_multiply(0.08));
+                    painter.rect_stroke(
+                        visible,
+                        3,
+                        Stroke::new(2.0_f32, accent()),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                if let Some(drag) = target.dnd_release_payload::<library::MediaDrag>() {
+                    change = Some((slot, drag.0));
+                }
+                if visible.width() < 66.0 {
+                    continue;
+                }
+                let width = (controls::text_width(ui, self.source_name(index), 11.5) + 48.0)
+                    .clamp(76.0, 200.0)
+                    .min(visible.width() - 10.0);
+                let top = if slot >= 2 {
+                    visible.top() + 4.0
+                } else {
+                    (visible.top() - 26.0).max(stage.top() + 3.0)
+                };
+                let rect = Rect::from_min_size(pos2(visible.left() + 5.0, top), vec2(width, 23.0));
+                let side = ["A", "B", "C", "D"][slot];
+                let button = ui
+                    .interact(
+                        rect,
+                        ui.id().with(("compare change", slot)),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_text(format!("{} · {}", tr("영상 변경"), self.source_name(index)));
+                over_label |= button.contains_pointer();
+                fill(
+                    &painter,
+                    rect,
+                    4,
+                    if button.hovered() {
+                        SELECTED
+                    } else {
+                        PANEL.gamma_multiply(0.91)
+                    },
+                );
+                label(
+                    &painter,
+                    rect.left_center() + vec2(7.0, 0.0),
+                    side,
+                    12.0,
+                    accent(),
+                );
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    self.source_name(index).into(),
+                    FontId::proportional(11.5),
+                    TEXT,
+                );
+                job.wrap = egui::text::TextWrapping::truncate_at_width(width - 46.0);
+                let text = painter.layout_job(job);
+                painter.galley(
+                    rect.left_center() + vec2(22.0, -text.size().y / 2.0),
+                    text,
+                    TEXT,
+                );
+                let at = rect.right_center() - vec2(13.0, 0.0);
+                for sign in [-1.0, 1.0] {
+                    let end = at + vec2(sign * 5.0, -sign * 2.5);
+                    painter.add(egui::Shape::line(
+                        vec![
+                            end - vec2(sign * 10.0, 0.0),
+                            end,
+                            end - vec2(sign * 3.0, sign * 3.0),
+                        ],
+                        Stroke::new(1.25_f32, TEXT),
+                    ));
+                }
+                menu::show(
+                    ui,
+                    button.id.with("picker"),
+                    (!scrubbing && button.clicked()).then_some(rect.left_bottom()),
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(260.0)
+                            .show_rows(ui, menu::ROW, self.movies.clips.len(), |ui, range| {
+                                for i in range {
+                                    if Row::new(self.source_name(i))
+                                        .ticked(index == i)
+                                        .show(ui)
+                                        .on_hover_text(self.source_name(i))
+                                        .clicked()
+                                    {
+                                        change = Some((slot, i));
+                                        return true;
+                                    }
+                                }
+                                false
+                            })
+                            .inner
+                    },
+                );
+            }
+        }
+        self.annotate(ui, stage, &tiles, !over_label && change.is_none());
+        if let Some((slot, index)) = change {
+            self.assign_compare(slot, index);
+        }
         self.paint_hint(ui, stage);
+    }
+
+    fn assign_compare(&mut self, slot: usize, index: usize) {
+        let Some(&old) = self.comparison().get(slot) else {
+            return;
+        };
+        if index >= self.movies.clips.len() || old == index {
+            return;
+        }
+        if let Some(other) = self.comparison().iter().position(|&i| i == index) {
+            self.comparison_mut().swap(slot, other);
+        } else {
+            self.comparison_mut()[slot] = index;
+            if old == self.source {
+                let time = self.movies.clips[old].time(self.timeline.frame);
+                self.select_source(index);
+                self.timeline.seek(self.movies.clips[index].frame_at(time));
+            }
+        }
     }
 
     fn takes_camera(&self) -> bool {
@@ -2102,9 +2401,16 @@ impl Prototype {
 
     /// The videos of this view joined without gaps, as one picture that zooms as a whole.
     fn tiles(&self, stage: Rect, pixels_per_point: f32) -> Vec<(usize, Rect)> {
-        let mut sources = self.preview_sources(self.movies.clips.len());
-        // The order doesn't depend on the chosen one, so choosing another moves nothing.
-        sources.sort_unstable();
+        // Slot order is independent of which video drives playback.
+        let sources = if self.comparison().is_empty() {
+            vec![self.source]
+        } else {
+            self.comparison()
+                .iter()
+                .copied()
+                .filter(|&i| i < self.movies.clips.len())
+                .collect()
+        };
         let (columns, _) = self.layout.dimensions();
         // Full rows are equally wide. A shorter last one is as high as the row above it.
         let mut rows: Vec<(f32, f32, &[usize])> = Vec::new();
@@ -2205,6 +2511,12 @@ impl Prototype {
                 if source != self.marked
                     && let Some(sheet) = sheet(&self.movies, self.source, source, image, stage)
                 {
+                    self.onion.paint(
+                        ui.painter(),
+                        &sheet,
+                        &self.drawings,
+                        self.settings.onion_tints,
+                    );
                     for drawing in self.drawings.shown(sheet.video, sheet.frame) {
                         let opacity = self.drawings.layer_opacity(drawing);
                         sheet.paint(ui.painter(), drawing, opacity);
@@ -2300,6 +2612,10 @@ impl Prototype {
 
     fn video_menu(&mut self, ui: &mut Ui, source: usize) -> bool {
         menu::header(ui, self.source_name(source), "");
+        if self.layout == Layout::Board && menu::item(ui, tr("캔버스에서 제거")) {
+            self.remove_card(source);
+            return true;
+        }
         if self.movies.clips.len() > 1
             && Row::new(tr("재생 대상으로 선택"))
                 .ticked(source == self.source)
@@ -2347,6 +2663,20 @@ impl Prototype {
                 menu::pick(ui, &mut quality, &media::PreviewQuality::OPTIONS)
             });
             self.movies.set_quality(quality);
+            let channel = self.channels.entry(source).or_insert(Color32::WHITE);
+            let channels = [
+                (Color32::WHITE, "RGB"),
+                (Color32::RED, "R"),
+                (Color32::GREEN, "G"),
+                (Color32::BLUE, "B"),
+            ];
+            let current = channels
+                .iter()
+                .find(|(color, _)| color == channel)
+                .map_or("RGB", |item| item.1);
+            chosen |= menu::list(ui, tr("색상 채널"), current, true, |ui| {
+                menu::pick(ui, channel, &channels)
+            });
             menu::divider(ui);
             let before = self.opacity_for(source);
             let mut opacity = before;
@@ -2387,15 +2717,16 @@ impl Prototype {
     }
 
     fn takes_drawing(&self) -> bool {
-        !self.popup_open
+        self.scrub.is_none()
+            && !self.popup_open
             && self.folder_edit.is_none()
             && self.note_edit.is_none()
             && !self.in_dialog()
             && self.pending_action.is_none()
     }
 
-    fn board_view(&mut self, ui: &mut Ui, stage: Rect) {
-        if self.takes_camera() {
+    fn board_view(&mut self, ui: &mut Ui, stage: Rect, scrubbing: bool) {
+        if !scrubbing && self.takes_camera() {
             self.board.camera.input(ui, stage);
         }
         let painter = ui.painter().with_clip_rect(stage);
@@ -2418,6 +2749,14 @@ impl Prototype {
         }
         let count = self.movies.clips.len();
         let aspects: Vec<_> = (0..count).map(|index| self.aspect_of(index)).collect();
+        if self.board.hidden.contains(&self.source)
+            && let Some(next) = (0..count).find(|i| !self.board.hidden.contains(i))
+        {
+            self.select_source(next);
+        }
+        if !scrubbing && ui.input(|i| i.pointer.primary_pressed()) {
+            self.board.selected = None;
+        }
         let mut chosen = self.source;
         let mut handles = Vec::new();
         let mut tiles = Vec::new();
@@ -2426,6 +2765,9 @@ impl Prototype {
             .filter(|&index| index != source)
             .chain(std::iter::once(source));
         for index in order {
+            if self.board.hidden.contains(&index) {
+                continue;
+            }
             let mut rect = self.board.card(stage, index, aspects[index]);
             if rect.intersects(stage) {
                 let handle = board_handle(rect, stage);
@@ -2440,10 +2782,16 @@ impl Prototype {
                     let name = say("{} 옮기기", &[&self.source_name(index)]);
                     egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
                 });
-                if control.clicked() {
+                if !scrubbing && (control.clicked() || control.drag_started()) {
+                    self.finish_text();
+                    self.canvas.deselect(&mut self.drawings);
+                    self.board.selected = Some(index);
                     chosen = index;
                 }
-                if control.dragged_by(egui::PointerButton::Primary) && !self.canvas.is_drawing() {
+                if !scrubbing
+                    && control.dragged_by(egui::PointerButton::Primary)
+                    && !self.canvas.is_drawing()
+                {
                     let mut delta = control.drag_delta();
                     if control.drag_started() {
                         self.board.held = self.board.position(index);
@@ -2462,14 +2810,19 @@ impl Prototype {
                 }
                 let lit = control.hovered() || control.dragged() || control.has_focus();
                 handles.push((index, board_handle(rect, stage), lit));
+                tiles.push((index, rect));
+            } else if index == source {
+                tiles.push((index, rect));
             }
-            tiles.push((index, rect));
         }
+        let mut largest = 0.0_f32;
         for &(index, rect) in &tiles {
             if rect.intersects(stage) {
+                largest = largest.max(rect.width().max(rect.height()));
                 self.paint_source(&painter, rect, index);
             }
         }
+        self.preview_limit = preview_size(largest, ui.ctx().pixels_per_point());
         let target = ui.interact(stage, ui.id().with("board surface"), egui::Sense::hover());
         if let Some(index) = library::accept_clip(ui, &target)
             && let Some(at) = ui.input(|input| input.pointer.interact_pos())
@@ -2481,22 +2834,103 @@ impl Prototype {
             .input(|input| input.pointer.hover_pos())
             .is_some_and(|at| handles.iter().any(|handle| handle.1.contains(at)));
         self.annotate(ui, stage, &tiles, !on_handle);
+        let mut remove = None;
         for (index, rect, lit) in handles {
+            if self.board.hidden.contains(&index) {
+                continue;
+            }
             let ink = if lit {
                 STRONG
             } else if index == self.source {
-                FOCUS
+                accent()
             } else {
                 MUTED
             };
-            let mark = Rect::from_center_size(rect.center(), vec2(34.0, 3.0));
-            fill(&painter, mark.expand(1.0), 2, VIEWER);
-            fill(&painter, mark, 1, ink);
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                self.source_name(index).into(),
+                FontId::proportional(11.0),
+                ink,
+            );
+            let wide = rect.width() > 65.;
+            let pad = if wide { 46. } else { 10. };
+            job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - pad).max(1.));
+            let text = painter.layout_job(job);
+            let plate = Rect::from_center_size(rect.center(), vec2(text.size().x + pad, 20.));
+            fill(&painter, plate, 6, if lit { RAISED } else { PANEL });
+            outline(
+                &painter,
+                plate,
+                6,
+                if self.board.selected == Some(index) {
+                    accent()
+                } else {
+                    BORDER
+                },
+            );
+            painter.galley(plate.center() - text.size() / 2., text, ink);
+            if wide {
+                library::paint_svg(
+                    ui.ctx(),
+                    &painter,
+                    plate.left_center() + vec2(12., 0.),
+                    include_str!("../assets/deck/film.svg"),
+                    12.,
+                    ink,
+                );
+                let close =
+                    Rect::from_center_size(plate.right_center() - vec2(11., 0.), vec2(19., 19.));
+                let x = ui
+                    .interact(
+                        close,
+                        ui.id().with(("remove card", index)),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_text(tr("캔버스에서 제거"));
+                let color = if x.hovered() { ROSE } else { MUTED };
+                for dy in [-3., 3.] {
+                    let d = vec2(3., dy);
+                    line(&painter, close.center() - d, close.center() + d, color);
+                }
+                if !scrubbing && x.clicked() {
+                    remove = Some(index);
+                }
+            }
         }
-        self.select_source(chosen);
+        if !self.board.hidden.contains(&chosen) {
+            self.select_source(chosen);
+        }
+        if let Some(index) = remove {
+            self.remove_card(index);
+        }
+    }
+
+    fn remove_card(&mut self, index: usize) {
+        self.finish_text();
+        self.canvas.deselect(&mut self.drawings);
+        let Some(clip) = self.movies.clips.get(index) else {
+            return;
+        };
+        self.drawings.hide_card(&clip.path, true);
+        self.board.hidden.insert(index);
+        self.board.selected = None;
+        if self.source == index {
+            if let Some(next) =
+                (0..self.movies.clips.len()).find(|i| !self.board.hidden.contains(i))
+            {
+                self.select_source(next);
+            } else {
+                self.timeline.playing = false;
+                self.canvas.reset();
+                self.movies.change_view();
+            }
+        }
     }
 
     fn put_card(&mut self, index: usize, position: egui::Vec2) {
+        if self.board.hidden.remove(&index) {
+            self.drawings
+                .hide_card(&self.movies.clips[index].path, false);
+        }
         self.board.positions.insert(index, position);
         if let Some(clip) = self.movies.clips.get(index) {
             self.drawings
@@ -2505,7 +2939,7 @@ impl Prototype {
     }
 
     fn source_name(&self, source: usize) -> &str {
-        &self.movies.clips[source].name
+        self.drawings.display_name(&self.movies.clips[source])
     }
 
     fn paint_source(&self, painter: &Painter, tile: Rect, source: usize) {
@@ -2572,8 +3006,9 @@ impl Prototype {
         if !self.annotation_visible && pen.tool == Tool::Select {
             return;
         }
-        if self.annotation_visible && !self.timeline.playing {
-            self.onion.paint(ui.painter(), &sheet, project);
+        if self.annotation_visible {
+            self.onion
+                .paint(ui.painter(), &sheet, project, self.settings.onion_tints);
         }
         let outcome = self
             .canvas
@@ -2607,7 +3042,11 @@ impl Prototype {
     }
 
     fn video_tint(&self, source: usize) -> Color32 {
-        Color32::WHITE.gamma_multiply(f32::from(self.opacity_for(source)) / 100.0)
+        self.channels
+            .get(&source)
+            .copied()
+            .unwrap_or(Color32::WHITE)
+            .gamma_multiply(f32::from(self.opacity_for(source)) / 100.0)
     }
 
     fn show_hint(&mut self, text: String, now: f64) {
@@ -2686,6 +3125,7 @@ impl Prototype {
                 self.downloader.refuse_to_close();
                 return;
             }
+            self.deck_editor = None;
             self.downloader.open = false;
             self.settings_open = false;
             self.about_open = false;
@@ -2700,17 +3140,25 @@ impl Prototype {
             self.import_dropped_files(ctx);
         }
         self.movies.collect_thumbnail(ctx);
+        let first_import = self.movies.clips.len();
+        let pending = self.movies.pending;
         if self.movies.collect_imports() {
             self.canvas.reset();
             self.source = 0;
             self.marked = 0;
             self.movies.open_clip(0, &mut self.timeline);
         }
+        if self.movies.pending > 0 && self.movies.pending < pending {
+            ctx.request_repaint();
+        }
         self.collect_download(ctx);
-        for (index, clip) in self.movies.clips.iter().enumerate() {
+        for (index, clip) in self.movies.clips.iter().enumerate().skip(first_import) {
             if self.drawings.attach_import(&clip.path) && self.settings.animations {
                 let now = ctx.input(|input| input.time);
                 self.births.add(clip_key(&clip.path), now);
+            }
+            if self.drawings.board_hidden(&clip.path) {
+                self.board.hidden.insert(index);
             }
             if let Some([x, y]) = self.drawings.board_position(&clip.path) {
                 self.board.positions.entry(index).or_insert(vec2(x, y));
@@ -2748,15 +3196,18 @@ impl Prototype {
     /// The keys that work on every screen and beside a text field.
     fn file_shortcuts(&mut self, ctx: &Context) {
         for command in self.settings.shortcuts.take(ctx, true) {
-            match command {
-                Command::Open => self.open_picker(ctx),
-                Command::Save | Command::SaveAs if self.home.is_none() => {
-                    self.save(command == Command::SaveAs, ctx);
-                }
-                Command::Export if self.home.is_none() => self.open_export(ctx),
-                Command::Settings => self.open_settings(),
-                _ => {}
+            self.general_command(command, ctx);
+        }
+    }
+    fn general_command(&mut self, command: Command, ctx: &Context) {
+        match command {
+            Command::Open => self.open_picker(ctx),
+            Command::Save | Command::SaveAs if self.home.is_none() => {
+                self.save(command == Command::SaveAs, ctx);
             }
+            Command::Export if self.home.is_none() => self.open_export(ctx),
+            Command::Settings => self.open_settings(),
+            _ => {}
         }
     }
 
@@ -2815,6 +3266,11 @@ impl Prototype {
             }
             Command::Undo => self.undo(false, now),
             Command::Redo => self.undo(true, now),
+            Command::Delete if self.layout == Layout::Board && !self.canvas.has_selection() => {
+                if let Some(index) = self.board.selected {
+                    self.remove_card(index);
+                }
+            }
             Command::Delete => {
                 if let Some(frame) = frame_of(&self.movies, self.source, self.marked) {
                     let video = &self.movies.clips[self.marked].path;
@@ -2953,8 +3409,12 @@ impl Prototype {
     /// Forget the videos and everything that belongs to them.
     fn close_project(&mut self) {
         self.canvas.reset();
+        self.indexed_library = None;
         self.movies.clear();
         self.clip_opacities.clear();
+        self.channels.clear();
+        self.compare_pair = [0, 1];
+        self.quad = [0, 1, 2, 3];
         self.timeline = Timeline::repeating(self.settings.repeat);
         self.source = 0;
         self.marked = 0;
@@ -2962,6 +3422,7 @@ impl Prototype {
         self.library_folder = None;
         self.expanded_folders.clear();
         self.view_camera = Camera::default();
+        self.scrub = None;
         self.board = Board::default();
         self.folder_edit = None;
         self.note_edit = None;
@@ -3165,6 +3626,7 @@ impl Prototype {
         };
         if let Ok(saved) = task.try_recv() {
             self.package_save = None;
+            self.indexed_library = None;
             self.drawings = saved.project;
             if let Err(error) = saved.result {
                 self.movies.error = Some(say("패키지 저장 실패: {}", &[&error]));
@@ -3189,7 +3651,7 @@ impl Prototype {
         dialog::show(ctx, "package progress", 310.0, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                ui.add(egui::Spinner::new().size(20.0).color(FOCUS));
+                ui.add(egui::Spinner::new().size(20.0).color(accent()));
                 dialog::text(ui, tr("동영상을 프로젝트 파일에 담는 중"), TEXT);
             });
         });
@@ -3268,12 +3730,22 @@ impl Prototype {
 impl eframe::App for Prototype {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.run(ctx);
+        #[cfg(windows)]
+        if self.applied_opacity != self.settings.opacity {
+            if crate::window::opacity(_frame, self.settings.opacity) {
+                self.applied_opacity = self.settings.opacity;
+            } else {
+                self.settings.opacity = self.applied_opacity;
+                self.settings_error = true;
+            }
+        }
         self.capture(ctx);
     }
 }
 
 impl Prototype {
     fn run(&mut self, ctx: &Context) {
+        crate::window::clear_caption();
         if self.packaging(ctx) {
             return;
         }
@@ -3282,6 +3754,11 @@ impl Prototype {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| self.workspace(ui));
+        if self.full.is_some()
+            || ctx.memory(|m| m.top_modal_layer().is_some() || m.any_popup_open())
+        {
+            crate::window::clear_caption();
+        }
         if self.home.is_none() && !self.dock.is_focused() {
             self.floating_panels(ctx);
         } else {
@@ -3290,7 +3767,19 @@ impl Prototype {
         }
         if !self.movies.clips.is_empty() {
             let sources = self.preview_sources(self.movies.clips.len());
-            self.movies.request_picture(&sources, &self.timeline);
+            let limit = if self.layout != Layout::Single
+                && self.movies.quality() != media::PreviewQuality::Original
+            {
+                self.preview_limit
+            } else {
+                u32::MAX
+            };
+            if sources.is_empty() {
+                self.timeline.playing = false;
+                self.movies.change_view();
+            } else {
+                self.movies.request_preview(&sources, &self.timeline, limit);
+            }
             if was_playing && !self.timeline.playing {
                 self.movies.advance(
                     self.source,
@@ -3298,6 +3787,11 @@ impl Prototype {
                     ctx.input(|input| input.time),
                 );
             }
+        }
+        if self.settings.repeat != self.timeline.repeat {
+            self.settings.repeat = self.timeline.repeat;
+            self.keep_settings(ctx);
+            ctx.request_repaint();
         }
         if was_playing != self.timeline.playing {
             ctx.request_repaint();
@@ -3425,9 +3919,9 @@ fn sheet<'a>(
 
 /// A short line above a card moves it. It stays within reach while the card is in view.
 fn board_handle(card: Rect, stage: Rect) -> Rect {
-    let size = vec2(64.0, 16.0);
+    let size = vec2(card.width().clamp(36.0, 190.0).min(stage.width()), 22.0);
     let room = stage.shrink2(size / 2.0);
-    let at = pos2(card.center().x, card.top() - 8.0);
+    let at = pos2(card.center().x, card.top() - 13.0);
     Rect::from_center_size(room.clamp(at), size)
 }
 
@@ -3459,10 +3953,6 @@ fn folder_key(name: &str) -> String {
     format!("folder {name}")
 }
 
-fn selection_icon(ctx: &Context) -> Option<TextureHandle> {
-    library::svg_texture(ctx, "selection tool", include_str!("../assets/select.svg"))
-}
-
 /// Width of the menu a drawing tool opens on a right click.
 const TOOL_MENU: f32 = 232.0;
 
@@ -3489,7 +3979,7 @@ fn style_cards<T: Copy + PartialEq>(
             }
             let lit = response.hovered() || response.has_focus();
             let (back, edge) = match (chosen, lit) {
-                (true, _) => (CHOSEN, FOCUS),
+                (true, _) => (chosen_fill(), accent()),
                 (false, true) => (SELECTED, MUTED.gamma_multiply(0.55)),
                 (false, false) => (SELECTED, SELECTED),
             };
@@ -3535,11 +4025,11 @@ fn pen_sample(painter: &Painter, rect: Rect, style: PenStyle, width: u8, ink: Co
 }
 
 fn select_sample(painter: &Painter, rect: Rect, style: SelectStyle) {
-    let stroke = Stroke::new(1.4_f32, FOCUS);
+    let stroke = Stroke::new(1.4_f32, accent());
     match style {
         SelectStyle::Box => {
             let area = Rect::from_center_size(rect.center(), vec2(34.0, 20.0));
-            fill(painter, area, 2, FOCUS.gamma_multiply(0.16));
+            fill(painter, area, 2, accent().gamma_multiply(0.16));
             let corners = [
                 area.left_top(),
                 area.right_top(),
@@ -3578,7 +4068,7 @@ fn eraser_sample(painter: &Painter, rect: Rect, style: EraserStyle) {
         EraserStyle::Pixels => {
             line(0.0, 0.36, TEXT);
             line(0.64, 1.0, TEXT);
-            painter.circle_stroke(rect.center(), 8.0, Stroke::new(1.2_f32, FOCUS));
+            painter.circle_stroke(rect.center(), 8.0, Stroke::new(1.2_f32, accent()));
         }
         EraserStyle::Object => {
             let stroke = Stroke::new(2.0_f32, MUTED.gamma_multiply(0.75));
@@ -3603,11 +4093,11 @@ struct AnnotationStrip {
 impl AnnotationStrip {
     fn new(area: Rect, horizontal: bool) -> Self {
         if !horizontal {
-            let density = ((area.height() - 22.0) / 458.0).clamp(0.0, 1.0);
+            let density = ((area.height() - 22.0) / 486.0).clamp(0.0, 1.0);
             let x = area.center().x;
             let y = |offset: f32| area.top() + 22.0 + (offset - 22.0) * density;
-            let bottom_group = area.bottom() - 104.0 * density;
-            let size = egui::Vec2::splat((23.0 * density).min(area.width() - 4.0).max(0.0));
+            let bottom_group = area.bottom() - 128.0 * density;
+            let size = egui::Vec2::splat((28.0 * density).min(area.width() - 4.0).max(0.0));
             let rule = |y| [pos2(x - 10.0, y), pos2(x + 10.0, y)];
             return Self {
                 tools: std::array::from_fn(|i| {
@@ -3617,7 +4107,7 @@ impl AnnotationStrip {
                 onion: Rect::from_center_size(pos2(x, y(353.5)), size),
                 views: std::array::from_fn(|i| {
                     Rect::from_center_size(
-                        pos2(x, bottom_group + (12.0 + i as f32 * 24.0) * density),
+                        pos2(x, bottom_group + (15.0 + i as f32 * 30.0) * density),
                         size,
                     )
                 }),
@@ -3640,7 +4130,7 @@ impl AnnotationStrip {
         } else {
             row_area.height() / 2.0
         };
-        let size = egui::Vec2::splat((pitch.min(row_height) - 3.0).clamp(0.0, 26.0));
+        let size = egui::Vec2::splat((pitch.min(row_height) - 3.0).clamp(0.0, 28.0));
         let left = row_area.center().x - (columns * pitch + gaps) / 2.0;
         let cell = |column: f32, row: f32, gap: f32| {
             Rect::from_center_size(
@@ -3683,75 +4173,6 @@ impl AnnotationStrip {
                 [None, None]
             },
         }
-    }
-}
-
-fn tool_icon(painter: &Painter, rect: Rect, index: usize, selected: bool) {
-    let center = rect.center();
-    let scale = (rect.width() / 23.0).min(1.05);
-    let color = if selected { FOCUS } else { TEXT };
-    let stroke = Stroke::new(1.4 * scale, color);
-    let path = |points: &[(f32, f32)]| {
-        let points = points
-            .iter()
-            .map(|&(x, y)| center + vec2(x, y) * scale)
-            .collect();
-        painter.add(egui::Shape::line(points, stroke));
-    };
-    match index {
-        0 => path(&[
-            (-5.0, -6.0),
-            (-4.0, 5.0),
-            (-1.0, 2.0),
-            (3.0, 6.0),
-            (5.0, 4.0),
-            (1.0, 0.0),
-            (6.0, -1.0),
-            (-5.0, -6.0),
-        ]),
-        1 => {
-            path(&[
-                (-6.0, 6.0),
-                (-5.0, 1.0),
-                (3.0, -6.0),
-                (6.0, -3.0),
-                (-2.0, 5.0),
-                (-6.0, 6.0),
-            ]);
-            path(&[(1.0, -4.0), (4.0, -1.0)]);
-        }
-        2 => {
-            path(&[
-                (-6.0, 2.0),
-                (1.0, -6.0),
-                (6.0, -1.0),
-                (0.0, 5.0),
-                (-3.0, 5.0),
-                (-6.0, 2.0),
-            ]);
-            path(&[(-3.0, -1.0), (2.0, 3.0)]);
-        }
-        3 => {
-            path(&[(-5.0, -5.0), (5.0, -5.0)]);
-            path(&[(0.0, -5.0), (0.0, 6.0)]);
-        }
-        4 => {
-            path(&[(-5.0, 5.0), (5.0, -5.0)]);
-            path(&[(-1.0, -5.0), (5.0, -5.0), (5.0, 1.0)]);
-        }
-        5 => path(&[(-5.0, 5.0), (5.0, -5.0)]),
-        6 => {
-            painter.rect_stroke(
-                Rect::from_center_size(center, egui::Vec2::splat(11.2 * scale)),
-                0,
-                stroke,
-                egui::StrokeKind::Middle,
-            );
-        }
-        7 => {
-            painter.circle_stroke(center, 5.6 * scale, stroke);
-        }
-        _ => {}
     }
 }
 
@@ -4073,14 +4494,14 @@ mod tests {
         empty.press(Key::Space);
         assert!(!empty.state.timeline.playing);
         let mut app = App::with_timeline();
-        app.click(pos2(204.0, app.size.y - 213.0));
+        app.click(pos2(204.0, app.size.y - 228.0));
         assert_eq!(app.state.layout, Layout::Compare);
         app.press(Key::Space);
         assert!(app.state.timeline.playing);
         app.press(Key::Space);
         assert!(!app.state.timeline.playing);
         assert_eq!(app.state.layout, Layout::Compare);
-        app.click(pos2(204.0, app.size.y - 189.0));
+        app.click(pos2(204.0, app.size.y - 198.0));
         assert_eq!(app.state.layout, Layout::Quad);
     }
 
@@ -4115,9 +4536,74 @@ mod tests {
     }
 
     #[test]
+    fn selection_handles_resize_and_slide_in_bounds() {
+        let mut app = App::with_timeline();
+        app.state.timeline.selection = Some((36, 60));
+        app.frame(Vec::new());
+        let mid = pos2(586., 737.);
+        app.drag(mid, mid + vec2(94., 0.));
+        assert_eq!(app.state.timeline.selection, Some((40, 64)));
+        app.drag(pos2(399., 737.), pos2(446., 737.));
+        assert_eq!(app.state.timeline.selection, Some((42, 64)));
+        app.drag(pos2(959., 737.), pos2(1350., 737.));
+        assert_eq!(app.state.timeline.selection, Some((42, 72)));
+        assert_eq!(app.state.timeline.bounds(), (24, 72));
+    }
+
+    #[test]
+    fn remove_and_restore_board_clip_without_losing_media() {
+        let mut app = two_videos(Layout::Board);
+        let index = app.state.source;
+        let path = app.state.movies.clips[index].path.clone();
+        let card = app
+            .state
+            .board
+            .card(app.state.board_stage, index, app.state.aspect_of(index));
+        app.click(card.center_top() - vec2(0., 13.));
+        app.press(Key::Delete);
+        assert!(app.state.drawings.board_hidden(&path));
+        assert_eq!(app.state.movies.clips.len(), 2);
+        assert!(!app.state.preview_sources(2).contains(&index));
+        let other = 1 - index;
+        let card = app
+            .state
+            .board
+            .card(app.state.board_stage, other, app.state.aspect_of(other));
+        let name = app.state.source_name(other);
+        let width = app.ctx.fonts(|f| {
+            f.layout_no_wrap(name.to_owned(), FontId::proportional(11.), TEXT)
+                .size()
+                .x
+        });
+        app.click(card.center_top() + vec2(width / 2. + 12., -13.));
+        app.frame(Vec::new());
+        assert!(app.state.preview_sources(2).is_empty());
+        app.state.library_view = library::View::List;
+        let name = app.state.source_name(index).to_owned();
+        let from = app.menu_row(&name);
+        app.drag(from, app.state.board_stage.center());
+        app.frame(Vec::new());
+        assert_eq!(app.state.preview_sources(2), vec![index]);
+        assert!(!app.state.drawings.board_hidden(&path));
+    }
+
+    #[test]
+    fn alt_drag_seeks_without_drawing() {
+        let mut app = App::with_timeline();
+        app.tool(Tool::Pencil);
+        app.modifiers = egui::Modifiers::ALT;
+        let from = app.at(0.4, 0.5);
+        app.drag(from, from + vec2(50., 0.));
+        assert_eq!(app.state.timeline.frame, 58);
+        app.drag(from, from - vec2(400., 0.));
+        assert_eq!(app.state.timeline.frame, 24);
+        assert!(app.drawn().is_empty());
+        assert!(app.state.scrub.is_none());
+    }
+    #[test]
     fn board_cards_move_and_unmodified_wheel_zooms_at_the_pointer() {
         let mut app = App::with_timeline();
-        app.click(pos2(204.0, app.size.y - 165.0));
+        app.click(pos2(204.0, app.size.y - 168.0));
         assert_eq!(app.state.layout, Layout::Board);
         let position = app.state.board.position(0);
         let stage = app.state.board_stage;
@@ -4243,6 +4729,105 @@ mod tests {
             app.settle();
             assert_eq!(shown_tiles(&app), before);
         }
+    }
+
+    #[test]
+    fn compare_drops_and_picker_replace_only_the_target_tile() {
+        let mut app = two_videos(Layout::Compare);
+        app.state.library_view = library::View::List;
+        let folder = clip_folder();
+        let third = folder.join("third.mp4");
+        std::fs::copy(folder.join("clip.mp4"), &third).unwrap();
+        app.open(third);
+        while app.state.movies.pending > 0 {
+            app.frame(Vec::new());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        for _ in 0..24 {
+            app.frame(Vec::new());
+        }
+        let tiles = shown_tiles(&app);
+        app.drag(pos2(70.0, 139.0), pos2(tiles[1].1.center().x, 92.0));
+        assert_eq!(app.state.compare_pair, [0, 2]);
+        app.drag(pos2(70.0, 139.0), tiles[0].1.center());
+        assert_eq!(app.state.compare_pair, [2, 0]);
+        let picker = tiles[1].1.left_top() + vec2(45.0, -14.0);
+        app.click(picker);
+        app.frame(Vec::new());
+        assert!(app.ctx.memory(|m| m.any_popup_open()));
+        let output = app.frame_at(Vec::new(), None);
+        let other = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text)
+                    if text.pos.x > 221.0 && text.galley.job.text == "other.mp4" =>
+                {
+                    Some(text.pos + text.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            })
+            .expect("picker entry");
+        app.click(other);
+        assert_eq!(app.state.compare_pair, [2, 1]);
+        assert_eq!(app.state.source, 1);
+    }
+
+    #[test]
+    fn quad_library_only_builds_visible_rows_and_keeps_four_sources() {
+        let mut app = two_videos(Layout::Quad);
+        let clip = app.state.movies.clips[0].clone();
+        for i in 2..501 {
+            let mut copy = clip.clone();
+            copy.name = format!("shot{i}.mp4");
+            copy.path = clip.path.with_file_name(&copy.name);
+            app.state.movies.clips.push(copy);
+        }
+        for (view, rows) in [(library::View::List, 501), (library::View::Grid, 251)] {
+            app.state.library_view = view;
+            app.frame(Vec::new());
+            assert_eq!(app.state.library_rows.len(), rows);
+            assert_eq!(app.state.preview_sources(501), vec![0, 1, 2, 3]);
+            assert!(app.state.preview_limit < 1920);
+            assert!(app.state.preview_limit.is_power_of_two());
+            app.menu_row("shot2.mp4");
+        }
+        app.state.set_layout(Layout::Single);
+        app.frame(Vec::new());
+        assert_eq!(app.state.preview_limit, u32::MAX);
+    }
+
+    #[test]
+    fn quad_drop_targets_are_distinct_and_swapping_keeps_playback_order() {
+        let mut app = two_videos(Layout::Quad);
+        app.state.library_view = library::View::List;
+        let folder = clip_folder();
+        for name in ["third.mp4", "fourth.mp4", "fifth.mp4"] {
+            let copy = folder.join(name);
+            std::fs::copy(folder.join("clip.mp4"), &copy).unwrap();
+            app.open(copy);
+            app.settle();
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while app.state.movies.pending > 0 {
+            assert!(std::time::Instant::now() < deadline);
+            app.frame(Vec::new());
+        }
+        for _ in 0..24 {
+            app.frame(Vec::new());
+        }
+        let tiles = shown_tiles(&app);
+        let fifth = app.menu_row("fifth.mp4");
+        app.drag(fifth, tiles[3].1.center());
+        assert_eq!(app.state.quad, [0, 1, 2, 4]);
+        app.drag(fifth, tiles[2].1.center());
+        assert_eq!(app.state.quad, [0, 1, 4, 2]);
+        app.drag(fifth, tiles[0].1.center());
+        assert_eq!(app.state.quad, [4, 1, 0, 2]);
+        assert_eq!(app.state.preview_sources(5), vec![0, 4, 1, 2]);
+        let button = tiles[3].1.left_top() + vec2(40.0, 15.0);
+        app.click(button);
+        assert!(app.ctx.memory(|memory| memory.any_popup_open()));
     }
 
     #[test]
@@ -4435,10 +5020,38 @@ mod tests {
     }
 
     #[test]
+    fn resize_and_float_quick_actions() {
+        let mut app = App::new();
+        let top = app.size.y - 27. - 112.;
+        app.drag(pos2(65., top), pos2(65., top - 55.));
+        assert_eq!(app.state.settings.deck.write()["height"], 167);
+        app.frame(Vec::new());
+        app.drag(pos2(99., top - 55. + 13.), pos2(590., 345.));
+        assert_eq!(app.state.dock.place(Panel::Deck), Place::Floating);
+    }
+
+    #[test]
+    fn quick_actions_live_below_the_media_footer_and_collapse() {
+        let mut app = App::new();
+        let bottom = app.size.y - 27.;
+        let muted = app.state.movies.muted;
+        app.click(pos2(153., bottom - 64.));
+        assert_ne!(app.state.movies.muted, muted);
+        app.pointer_click(pos2(28., bottom - 64.), egui::PointerButton::Secondary);
+        assert!(app.state.deck_editor.is_some());
+        app.state.deck_editor = None;
+        app.frame(Vec::new());
+        app.click(pos2(40., bottom - 98.));
+        app.frame(Vec::new());
+        app.click(pos2(49., bottom - 45.));
+        assert!(app.state.folder_edit.is_some());
+    }
+
+    #[test]
     fn folder_button_creates_a_media_folder_with_a_text_field() {
         let mut app = App::new();
         app.state.library_view = library::View::List;
-        app.click(pos2(49.0, app.size.y - 44.0));
+        app.click(pos2(49.0, app.size.y - 44.0 - 112.0));
         app.frame(Vec::new());
         assert!(app.state.folder_edit.is_some());
         app.frame(vec![egui::Event::Text("Review".into())]);
@@ -4471,12 +5084,11 @@ mod tests {
         let repeat = pos2(app.size.x - 93.5, app.size.y - 50.5);
         let lit = |output: egui::FullOutput| {
             output.shapes.iter().any(|item| match &item.shape {
-                egui::Shape::Rect(shape) => shape.rect.contains(repeat) && shape.fill == FOCUS,
+                egui::Shape::Rect(shape) => shape.rect.contains(repeat) && shape.fill == accent(),
                 _ => false,
             })
         };
-        assert!(!lit(app.frame_at(Vec::new(), None)));
-        app.click(repeat);
+        assert!(lit(app.frame_at(Vec::new(), None)));
         assert!(app.state.timeline.repeat);
         app.frame(vec![egui::Event::PointerMoved(pos2(500.0, 60.0))]);
         assert!(lit(app.frame_at(Vec::new(), None)));
@@ -4484,7 +5096,13 @@ mod tests {
         timeline.seek(72);
         timeline.advance(1);
         assert_eq!(timeline.frame, 24);
+        let prefs = clip_folder().join("interface-motion");
+        app.state.settings_file = Some(prefs.clone());
         app.click(repeat);
+        assert!(!Settings::load(Some(&prefs)).repeat);
+        assert!(!app.state.timeline.repeat);
+        assert!(!app.state.settings.repeat);
+        app.state.timeline.load(50, 24.0);
         assert!(!app.state.timeline.repeat);
         assert!(!lit(app.frame_at(Vec::new(), None)));
     }
@@ -4493,7 +5111,7 @@ mod tests {
     fn folders_without_a_name_are_numbered() {
         let mut app = App::new();
         let mut create = |name: &str| {
-            app.click(pos2(49.0, app.size.y - 44.0));
+            app.click(pos2(49.0, app.size.y - 44.0 - 112.0));
             app.frame(Vec::new());
             if !name.is_empty() {
                 app.frame(vec![egui::Event::Text(name.into())]);
@@ -4676,13 +5294,13 @@ mod tests {
             }
         }
 
-        /// Wait until the picture at the playhead is on the screen.
+        /// Wait until the pictures at the playhead are on the screen.
         fn settle(&mut self) {
             let end = std::time::Instant::now() + Duration::from_secs(10);
             loop {
                 self.frame(Vec::new());
                 let movies = &self.state.movies;
-                if movies.shown() == Some(self.state.timeline.frame) {
+                if movies.all_show(self.state.timeline.frame) {
                     return;
                 }
                 assert!(std::time::Instant::now() < end, "{:?}", movies.video_error);
@@ -4993,6 +5611,57 @@ mod tests {
         app.frame(vec![egui::Event::Text(" again".into())]);
         app.press(Key::Enter);
         assert_eq!(app.drawn()[1].to_json()["text"], "Review again");
+    }
+
+    #[test]
+    fn title_drag_with_open_video_uses_contact_and_leaves_canvas_alone() {
+        use egui::{Event, TouchPhase, ViewportCommand, ViewportId};
+        let mut app = App::new();
+        app.open(clip_folder().join("clip.mp4"));
+        app.tool(Tool::Pencil);
+        let origin = pos2(-1400., 50.);
+        let a = pos2(670., 20.);
+        let b = a + vec2(70., 95.);
+        for (id, force) in [(1, None), (2, Some(0.7))] {
+            let touch = |phase, pos| Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(id),
+                phase,
+                pos,
+                force,
+            };
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let mut run = |events| {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0., 0.), app.size)),
+                    events,
+                    ..Default::default()
+                };
+                let root = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
+                root.outer_rect = Some(Rect::from_min_size(origin, app.size));
+                root.inner_rect = root.outer_rect;
+                app.ctx.run(input, |ctx| app.state.run(ctx))
+            };
+            run(vec![Event::PointerMoved(a)]);
+            run(vec![touch(TouchPhase::Start, a), button(a, true)]);
+            let out = run(vec![touch(TouchPhase::Move, b), Event::PointerMoved(b)]);
+            assert!(
+                out.viewport_output[&ViewportId::ROOT]
+                    .commands
+                    .contains(&ViewportCommand::OuterPosition(origin + (b - a)))
+            );
+            run(vec![
+                touch(TouchPhase::End, b),
+                button(b, false),
+                Event::PointerGone,
+            ]);
+            assert!(app.drawn().is_empty());
+        }
     }
 
     #[test]
@@ -5463,10 +6132,10 @@ mod tests {
         let ids = |keys: &[&[crate::annotation::Annotation]]| -> Vec<usize> {
             keys.iter().map(|drawings| drawings.len()).collect()
         };
-        let [before, after] = project.neighbours(video, 8);
+        let [before, after] = project.neighbours(video, 8, [2, 2]);
         assert_eq!((ids(&before), ids(&after)), (vec![1], vec![1]));
-        assert_eq!(project.neighbours(video, 12)[0].len(), 2);
-        assert!(project.neighbours(video, 0)[0].is_empty());
+        assert_eq!(project.neighbours(video, 12, [1, 2])[0].len(), 1);
+        assert!(project.neighbours(video, 0, [2, 2])[0].is_empty());
 
         let ink = |app: &mut App| {
             let output = app.frame_at(Vec::new(), None);
@@ -5484,6 +6153,26 @@ mod tests {
         // Its button is below the colour.
         app.click(pos2(204.0, 43.0 + 353.5));
         assert!(app.state.onion.on);
+
+        app.state.settings.onion_tints = [Color32::YELLOW, Color32::LIGHT_GREEN];
+        let now = app.ctx.input(|input| input.time);
+        app.frame_at(
+            vec![key_event(Key::Space, true, egui::Modifiers::NONE)],
+            Some(now),
+        );
+        let playing = app.frame_at(Vec::new(), Some(now));
+        assert!(app.state.timeline.playing);
+        assert_eq!(app.state.movies.shown(), Some(8));
+        let (video, project) = app.state.review();
+        let keys = project.neighbours(video, 8, [1, 1]);
+        for (color, keys) in app.state.settings.onion_tints.into_iter().zip(keys) {
+            let drawing = &keys[0][0];
+            let opacity = 0.45 * project.layer_opacity(drawing) * drawing.opacity;
+            let tint = egui::epaint::ColorMode::Solid(color.gamma_multiply(opacity));
+            assert!(playing.shapes.iter().any(|item| {
+                matches!(&item.shape, egui::Shape::Path(path) if path.stroke.color == tint)
+            }));
+        }
     }
 
     #[test]
@@ -5677,12 +6366,15 @@ mod tests {
             app.frame(Vec::new());
         }
         let output = app.frame_at(Vec::new(), None);
+        let toolbar = app.toolbar();
         let text_center = |name: &str| {
             output
                 .shapes
                 .iter()
                 .find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) if text.galley.job.text == name => {
+                    egui::Shape::Text(text)
+                        if toolbar.contains(text.pos) && text.galley.job.text == name =>
+                    {
                         Some(text.pos + text.galley.rect.center().to_vec2())
                     }
                     _ => None,

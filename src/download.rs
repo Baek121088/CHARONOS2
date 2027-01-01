@@ -203,7 +203,7 @@ impl Downloader {
         };
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         self.status = Some(match error {
-            None => (say("추가했습니다: {}", &[&name]), FOCUS),
+            None => (say("추가했습니다: {}", &[&name]), accent()),
             Some(error) => (
                 say("받았지만 프로젝트에 추가하지 못했습니다. {}", &[&error]),
                 ROSE,
@@ -304,7 +304,7 @@ impl Downloader {
         let builder = egui::UiBuilder::new().max_rect(field);
         let response = ui.new_child(builder).add(edit);
         let edge = if response.has_focus() {
-            FOCUS.gamma_multiply(0.75)
+            accent().gamma_multiply(0.75)
         } else {
             BORDER
         };
@@ -511,7 +511,7 @@ impl Downloader {
                                     ui.painter(),
                                     rect,
                                     5,
-                                    if on { FOCUS_FILL } else { SELECTED },
+                                    if on { accent_fill() } else { SELECTED },
                                 );
                             }
                             let at = rect.left_center() + vec2(10.0, 0.0);
@@ -520,7 +520,7 @@ impl Downloader {
                                 ui.painter().circle_filled(
                                     rect.right_center() - vec2(11.0, 0.0),
                                     2.5,
-                                    FOCUS,
+                                    accent(),
                                 );
                             }
                             if row.clicked() {
@@ -677,7 +677,7 @@ fn value(ui: &mut Ui, text: &str, mark: Mark) -> egui::Response {
         fill(painter, rect, 6, SELECTED);
     }
     if mark == Mark::More && lit {
-        outline(painter, rect, 6, FOCUS);
+        outline(painter, rect, 6, accent());
     }
     let at = pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0);
     painter.galley(at, galley, ink);
@@ -709,7 +709,7 @@ fn quiet_button(ui: &mut Ui, rect: Rect, name: &str, align: Align2) -> egui::Res
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), name));
     let lit = response.hovered() || response.has_focus();
-    let ink = if lit { STRONG } else { FOCUS };
+    let ink = if lit { STRONG } else { accent() };
     let at = align.pos_in_rect(&rect);
     let font = FontId::proportional(12.5);
     ui.painter().text(at, align, name, font, ink);

@@ -12,8 +12,9 @@ use std::{collections::VecDeque, path::PathBuf, sync::mpsc, thread};
 
 type Thumbnail = (usize, Option<ColorImage>);
 const THUMBNAIL_LIMIT: usize = 48;
-/// Full-size frames the decoders keep; finished pictures are kept in `Frames`.
-const DECODER_BYTES: usize = 512 << 20;
+/// Full-size frames the decoders keep; finished pictures are kept in `Frames`. This is the least
+/// the library takes, and up to 96 MB for each video in use.
+const DECODER_BYTES: usize = 256 << 20;
 
 const AUDIO_STALL_SECONDS: f64 = 3.0;
 
@@ -27,9 +28,18 @@ struct Clock {
     audio: Option<AudioPlayback>,
 }
 
+/// What the screen shows of a video.
+pub struct Tile {
+    source: usize,
+    texture: TextureHandle,
+    frame: u32,
+    /// From an earlier view, until there is a picture of the new one.
+    stale: bool,
+}
+
 pub struct Movies {
     pub clips: Vec<Clip>,
-    pub pictures: Vec<TextureHandle>,
+    pub pictures: Vec<Tile>,
     pub error: Option<String>,
     pub video_error: Option<String>,
     pub audio_warning: Option<String>,
@@ -44,12 +54,10 @@ pub struct Movies {
     preview_sources: Vec<usize>,
     pub analysis: Mode,
     quality: media::PreviewQuality,
-    active_quality: media::PreviewQuality,
-    refresh_picture: bool,
+    active_limit: u32,
     pub speed: u16,
     pub muted: bool,
     pub volume: u8,
-    shown: Option<u32>,
     clock: Option<Clock>,
 }
 
@@ -76,12 +84,10 @@ impl Movies {
             preview_sources: Vec::new(),
             analysis: Mode::Original,
             quality: media::PreviewQuality::default(),
-            active_quality: media::PreviewQuality::default(),
-            refresh_picture: false,
+            active_limit: 0,
             speed: 100,
             muted: false,
             volume: 100,
-            shown: None,
             clock: None,
         }
     }
@@ -104,7 +110,8 @@ impl Movies {
 
     pub fn collect_imports(&mut self) -> bool {
         let was_empty = self.clips.is_empty();
-        while let Ok(event) = self.imports.try_recv() {
+        // Yield to painting between batches, even when many imports finish at once.
+        for event in self.imports.try_iter().take(8) {
             self.pending = self.pending.saturating_sub(1);
             match event {
                 ImportEvent {
@@ -138,22 +145,31 @@ impl Movies {
 
     /// The frame whose picture is on the screen.
     pub fn shown(&self) -> Option<u32> {
-        self.shown
+        self.shown_at(0)
+    }
+
+    fn shown_at(&self, slot: usize) -> Option<u32> {
+        let source = *self.preview_sources.get(slot)?;
+        self.tile(source).map(|tile| tile.frame)
+    }
+
+    #[cfg(test)]
+    pub fn all_show(&self, frame: u32) -> bool {
+        let mut slots = 0..self.preview_sources.len();
+        !slots.is_empty() && slots.all(|slot| self.shown_at(slot) == Some(frame))
+    }
+
+    fn tile(&self, source: usize) -> Option<&Tile> {
+        self.pictures.iter().find(|tile| tile.source == source)
     }
 
     pub fn picture(&self, source: usize) -> Option<&TextureHandle> {
-        let position = self
-            .preview_sources
-            .iter()
-            .position(|&index| index == source)?;
-        self.pictures.get(position)
+        self.tile(source).map(|tile| &tile.texture)
     }
 
     pub fn change_view(&mut self) {
         self.frames.close();
         self.preview_sources.clear();
-        self.shown = None;
-        self.refresh_picture = false;
         self.pictures.clear();
         self.video_error = None;
     }
@@ -224,7 +240,13 @@ impl Movies {
     }
 
     /// Tell the decoder where the playhead is, so that it prepares the frames around it.
+    #[cfg(test)]
     pub fn request_picture(&mut self, indices: &[usize], timeline: &Timeline) {
+        self.request_preview(indices, timeline, u32::MAX);
+    }
+
+    pub fn request_preview(&mut self, indices: &[usize], timeline: &Timeline, display_limit: u32) {
+        let limit = self.quality.max_side().min(display_limit);
         let want = Want {
             frame: timeline.frame,
             range: timeline.bounds(),
@@ -232,18 +254,22 @@ impl Movies {
             repeat: timeline.repeat,
         };
         let same_sources = self.preview_sources == indices;
-        if same_sources && self.active_quality == self.quality {
+        if same_sources && self.active_limit == limit {
             self.frames.want(want);
             return;
         }
-        if same_sources {
-            // Keep the visible frame until the replacement texture is ready.
-            self.refresh_picture = true;
-        } else {
+        if self.preview_sources.first() != indices.first() {
             self.change_view();
-            self.preview_sources.extend_from_slice(indices);
         }
-        self.active_quality = self.quality;
+        let resized = self.active_limit != limit;
+        self.preview_sources.clear();
+        self.preview_sources.extend_from_slice(indices);
+        self.active_limit = limit;
+        self.pictures.retain_mut(|tile| {
+            // Only a new size makes the picture on the screen out of date.
+            tile.stale |= resized;
+            indices.contains(&tile.source)
+        });
         let sources = indices
             .iter()
             .map(|&index| {
@@ -257,37 +283,50 @@ impl Movies {
                 sources,
                 times,
                 analysis: self.analysis,
-                quality: self.quality,
+                max_side: limit,
             },
             want,
         );
     }
 
-    /// Show the best finished picture for the playhead. Returns whether it is a new one.
+    /// Show the best finished pictures for the playhead. Returns whether there is a new one.
     pub fn update_pictures(&mut self, ctx: &Context) -> bool {
         self.video_error = self.frames.error();
-        let previous = if self.refresh_picture {
-            None
-        } else {
-            self.shown
-        };
-        let Some((frame, images)) = self.frames.picture(previous) else {
-            return false;
-        };
-        self.refresh_picture = false;
-        self.shown = Some(frame);
-        self.pictures.truncate(images.len());
-        for (index, image) in images.iter().enumerate() {
-            let image = ImageData::Color(image.clone());
-            if let Some(texture) = self.pictures.get_mut(index) {
-                texture.set(image, TextureOptions::LINEAR);
+        let mut new = false;
+        for (slot, &source) in self.preview_sources.iter().enumerate() {
+            let mut tiles = self.pictures.iter_mut();
+            let tile = tiles.find(|tile| tile.source == source);
+            let shown = tile.as_ref().filter(|tile| !tile.stale);
+            let shown = shown.map(|tile| tile.frame);
+            let old = tile.as_ref().filter(|tile| tile.stale);
+            let old = old.map(|tile| tile.frame);
+            let mut stale = false;
+            let mut picture = self.frames.picture(slot, shown);
+            if let (None, Some(before)) = (&picture, old) {
+                stale = true;
+                picture = self.frames.old_picture(slot);
+                picture = picture.filter(|(frame, _)| *frame != before);
+            }
+            let Some((frame, image)) = picture else {
+                continue;
+            };
+            new = true;
+            let image = ImageData::Color(image);
+            if let Some(tile) = tile {
+                tile.texture.set(image, TextureOptions::LINEAR);
+                tile.frame = frame;
+                tile.stale = stale;
             } else {
-                let name = format!("video-{index}");
-                self.pictures
-                    .push(ctx.load_texture(name, image, TextureOptions::LINEAR));
+                let name = format!("video-{source}");
+                self.pictures.push(Tile {
+                    source,
+                    texture: ctx.load_texture(name, image, TextureOptions::LINEAR),
+                    frame,
+                    stale: false,
+                });
             }
         }
-        true
+        new
     }
 
     /// Move the playhead to the media time that is being heard (or, without sound, has elapsed).
@@ -467,6 +506,7 @@ mod tests {
     #[test]
     fn playback_stays_inside_the_range() {
         let (_ctx, mut movies, mut timeline) = opened("numbered-silent.mp4");
+        timeline.repeat = false;
         timeline.set_range(24, 47);
         timeline.seek(24);
         timeline.toggle_play();
@@ -619,6 +659,88 @@ mod tests {
         }
     }
 
+    /// Plays every clip of CHARONOS_CLIPS together, as on the board, and prints how each keeps up.
+    #[test]
+    #[ignore = "measures the clips in the folder named by CHARONOS_CLIPS together"]
+    fn board_speed() {
+        let folder = PathBuf::from(std::env::var_os("CHARONOS_CLIPS").expect("CHARONOS_CLIPS"));
+        let side = std::env::var("CHARONOS_SIDE").map_or(256, |side| side.parse().unwrap());
+        let mut paths: Vec<_> = std::fs::read_dir(folder)
+            .expect("folder")
+            .map(|entry| entry.expect("entry").path())
+            .collect();
+        paths.sort();
+        let (ctx, mut movies, mut timeline) = opened(paths[0].to_str().expect("path"));
+        for path in &paths[1..] {
+            movies.clips.push(Clip::open(path.clone()).expect("clip"));
+        }
+        let all: Vec<_> = (0..paths.len()).collect();
+        let report = |label: &str| {
+            println!(
+                "{label}: {} decoders, {} MB of decoded frames",
+                filmcraft_codecs::live_decoders(),
+                filmcraft_codecs::cached_bytes() >> 20
+            );
+        };
+        for round in [
+            "start",
+            "after a pause",
+            "after a jump",
+            "over the end",
+            "resized",
+        ] {
+            timeline.repeat = true;
+            let length = movies.clips[0].last_frame + 1;
+            if round == "over the end" {
+                timeline.seek(length - 80);
+            }
+            if matches!(round, "after a jump" | "resized") {
+                timeline.seek(100);
+            }
+            let wait = Instant::now();
+            while wait.elapsed().as_secs_f64() < 2.5 {
+                movies.request_preview(&all, &timeline, side);
+                movies.update_pictures(&ctx);
+                thread::sleep(Duration::from_millis(4));
+            }
+            report(round);
+            timeline.toggle_play();
+            let start = Instant::now();
+            let mut seen = vec![(None, 0, 0.0_f64, 0.0_f64, 0); all.len()];
+            while start.elapsed().as_secs_f64() < 6.0 {
+                let now = start.elapsed().as_secs_f64();
+                let zoomed = round == "resized" && (2.0..4.0).contains(&now);
+                let side = if zoomed { side * 2 } else { side };
+                movies.advance(0, &mut timeline, now);
+                movies.update_pictures(&ctx);
+                for (slot, seen) in seen.iter_mut().enumerate() {
+                    let shown = movies.shown_at(slot);
+                    if shown != seen.0 {
+                        *seen = (shown, seen.1 + 1, seen.2.max(now - seen.3), now, seen.4);
+                    }
+                    let behind = timeline.frame.abs_diff(shown.unwrap_or(0));
+                    seen.4 = seen.4.max(behind.min(length - behind));
+                }
+                movies.request_preview(&all, &timeline, side);
+                thread::sleep(Duration::from_millis(6));
+            }
+            for (slot, seen) in seen.iter().enumerate() {
+                println!(
+                    "{round} {}: {:.1} pictures/s, longest {:.0} ms, {} frames behind at most",
+                    media::file_name(&paths[slot]),
+                    f64::from(seen.1) / 6.0,
+                    seen.2.max(6.0 - seen.3) * 1000.0,
+                    seen.4
+                );
+            }
+            report("playing");
+            timeline.toggle_play();
+            movies.advance(0, &mut timeline, 0.0);
+        }
+        println!("{:?}", filmcraft_codecs::gop_stats());
+        println!("{:?}", filmcraft_codecs::hw::hw_stats());
+    }
+
     /// Prints how playback and stepping back keep up for the clips in CHARONOS_CLIPS.
     #[test]
     #[ignore = "measures the clips in the folder named by CHARONOS_CLIPS"]
@@ -676,7 +798,7 @@ mod tests {
                 let start = Instant::now();
                 timeline.seek(frame);
                 movies.request_picture(&[0], &timeline);
-                while movies.shown != Some(frame) {
+                while movies.shown() != Some(frame) {
                     movies.update_pictures(&ctx);
                     thread::sleep(Duration::from_millis(1));
                 }
