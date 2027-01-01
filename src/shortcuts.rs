@@ -32,12 +32,17 @@ pub enum Command {
     PreviousBookmark,
     NextBookmark,
     Note,
+    Comment,
     Fit,
     Viewer,
     Full,
     Pin,
     Brighter,
     Fainter,
+    Red,
+    Green,
+    Blue,
+    Luma,
 }
 
 struct Entry {
@@ -65,7 +70,7 @@ const fn entry(
     }
 }
 
-const COUNT: usize = 39;
+const COUNT: usize = 44;
 const ENTRIES: [Entry; COUNT] = [
     entry(Command::Open, "open", "동영상 불러오기", "Ctrl+O"),
     entry(Command::Save, "save", "프로젝트 저장", "Ctrl+S"),
@@ -143,12 +148,17 @@ const ENTRIES: [Entry; COUNT] = [
         "Alt+Period",
     ),
     entry(Command::Note, "note", "현재 프레임 메모", "N"),
+    entry(Command::Comment, "comment", "댓글 달기", "Shift+N"),
     entry(Command::Fit, "fit", "화면 맞추기", "F"),
     entry(Command::Viewer, "viewer", "뷰어 모드", "Shift+F"),
     entry(Command::Full, "full", "전체화면", "F11"),
     entry(Command::Pin, "pin", "맨 위에 고정", ""),
     entry(Command::Brighter, "opacity-up", "영상 더 진하게", "Up"),
     entry(Command::Fainter, "opacity-down", "영상 더 흐리게", "Down"),
+    entry(Command::Red, "channel-red", "R 채널 보기", "Alt+R"),
+    entry(Command::Green, "channel-green", "G 채널 보기", "Alt+G"),
+    entry(Command::Blue, "channel-blue", "B 채널 보기", "Alt+B"),
+    entry(Command::Luma, "channel-luma", "휘도 보기", "Alt+Y"),
 ];
 
 /// Names of the groups with the number of commands in each.
@@ -156,8 +166,8 @@ pub const GROUPS: [(&str, usize); 5] = [
     ("파일", 5),
     ("재생", 9),
     ("주석", 15),
-    ("북마크와 메모", 4),
-    ("화면", 6),
+    ("북마크와 피드백", 5),
+    ("화면", 10),
 ];
 
 impl Command {

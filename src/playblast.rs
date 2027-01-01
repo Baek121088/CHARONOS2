@@ -717,11 +717,13 @@ fn choices(ui: &mut Ui, options: &mut Options) -> Option<bool> {
     .on_hover_text(&options.clip.name);
     ui.add_space(10.0);
     // The buttons stay in sight in a low window.
-    let room = ui.ctx().screen_rect().height() - 230.0;
+    let room = ui.ctx().screen_rect().height() - 190.0;
     egui::ScrollArea::vertical()
         .max_height(room.max(200.0))
         // Otherwise the window grows to its size bit by bit.
         .min_scrolled_height(room.max(200.0))
+        // It nearly always fits; the wheel reaches the rest in a very low window.
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(ui, |ui| sections(ui, options));
 
     let (first, last) = options.bounds();

@@ -251,7 +251,7 @@ impl Updater {
             return false;
         }
         let rect = Rect::from_center_size(
-            pos2(bar.right() - 132.0 - 51.0, bar.center().y),
+            pos2(bar.right() - 132.0 - 83.0, bar.center().y),
             vec2(28.0, 26.0),
         );
         let button = ui

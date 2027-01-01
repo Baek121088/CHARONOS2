@@ -30,6 +30,7 @@ pub enum Action {
     Undo,
     Redo,
     EditNote,
+    Comment,
     Settings,
     Export,
     ToggleBookmark,
@@ -38,6 +39,8 @@ pub enum Action {
     ViewerMode,
     FullScreen,
     Pin,
+    /// How much of the window covers what is behind it, in percent.
+    Opacity(u8),
     ToggleAnnotations,
     UseSelection,
     ResetRange,
@@ -55,6 +58,7 @@ pub struct MenuState {
     pub viewer_mode: bool,
     /// The window stays in front of other programs.
     pub pinned: bool,
+    pub opacity: u8,
     /// Only the first screen is open, so there is nothing to edit.
     pub home: bool,
 }
@@ -237,6 +241,7 @@ pub fn show(
     let edit = [
         entries(tr("주석 실행 취소"), Some(Command::Undo), Action::Undo),
         entries(tr("주석 다시 실행"), Some(Command::Redo), Action::Redo),
+        entries(tr("댓글 달기"), Some(Command::Comment), Action::Comment),
         entries(
             tr("현재 프레임 메모"),
             Some(Command::Note),
@@ -339,7 +344,7 @@ pub fn show(
         bar,
         area.with_min_x(area.left() + 145.0)
             .with_max_x(area.left() + right + 2.0),
-        area.right() - 199.0,
+        area.right() - 231.0,
         ctx.pixels_per_point(),
     );
 
@@ -389,6 +394,9 @@ pub fn show(
     if pin.clicked() {
         action = Some(Action::Pin);
     }
+    if let Some(percent) = opacity_button(ui, rect.translate(vec2(-32.0, 0.0)), state.opacity) {
+        action = Some(Action::Opacity(percent));
+    }
     for (index, (name, command)) in buttons.into_iter().enumerate() {
         let rect = caption_rect(area, index);
         let response = ui
@@ -413,6 +421,62 @@ pub fn show(
         }
     }
     action
+}
+
+/// How far one can look through the whole program, for work over another window.
+fn opacity_button(ui: &Ui, rect: Rect, opacity: u8) -> Option<u8> {
+    let name = tr("프로그램 투명도");
+    let button = ui.interact(rect, ui.id().with("window opacity"), Sense::click());
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    let popup = button.id.with("popup");
+    let open = ui.memory(|memory| memory.is_popup_open(popup));
+    let on = opacity < 100;
+    if on || open || button.hovered() || button.has_focus() {
+        let plate = if on { accent_fill() } else { RAISED };
+        fill(ui.painter(), rect, 6, plate);
+    }
+    // Two panes, the back one seen through the front one.
+    let ink = if on { accent() } else { TEXT };
+    let pane =
+        |shift: f32| Rect::from_center_size(rect.center() + vec2(shift, shift), vec2(10.0, 10.0));
+    let painter = ui.painter();
+    let stroke = Stroke::new(1.5_f32, ink);
+    painter.rect_stroke(pane(-2.5), 2.5, stroke, egui::StrokeKind::Middle);
+    painter.rect_filled(pane(2.5), 2.5, ink.gamma_multiply(0.38));
+    painter.rect_stroke(pane(2.5), 2.5, stroke, egui::StrokeKind::Middle);
+    let mut clear = 100 - opacity;
+    if button.hovered() {
+        // The wheel works without opening anything.
+        let turn = ui.input_mut(|input| std::mem::take(&mut input.raw_scroll_delta.y));
+        if turn != 0.0 {
+            let step = if turn > 0.0 { 5 } else { -5 };
+            clear = (i32::from(clear) + step).clamp(0, 70) as u8;
+        }
+    }
+    let trigger = (button.clicked() && !open).then(|| rect.left_bottom() + vec2(-90.0, 6.0));
+    menu::show(ui, popup, trigger, |ui| {
+        let room = egui::Margin::symmetric(10, 8);
+        egui::Frame::new().inner_margin(room).show(ui, |ui| {
+            controls::amount(ui, &mut clear, 0..=70, name, "%");
+        });
+        menu::divider(ui);
+        [0_u8, 25, 50, 70].into_iter().any(|percent| {
+            let text = if percent == 0 {
+                tr("투명하지 않게").to_owned()
+            } else {
+                format!("{percent}%")
+            };
+            let row = menu::Row::new(&text).ticked(clear == percent).show(ui);
+            if row.clicked() {
+                clear = percent;
+            }
+            row.clicked()
+        })
+    });
+    if !open {
+        button.on_hover_text(name);
+    }
+    (clear != 100 - opacity).then_some(100 - clear)
 }
 
 /// The menu stays open, so that several guides can be combined.

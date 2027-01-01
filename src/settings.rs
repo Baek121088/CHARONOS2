@@ -475,7 +475,9 @@ impl Window {
                     &mut settings.timeline_style,
                     &[(0, "Studio"), (2, "Legacy"), (1, "간결하게")],
                 );
-                number(ui, tr("창 불투명도"), &mut settings.opacity, 30..=100, "%");
+                let mut clear = 100 - settings.opacity;
+                number(ui, tr("프로그램 투명도"), &mut clear, 0..=70, "%");
+                settings.opacity = 100 - clear;
             }
             Page::Screen => {
                 toggle(

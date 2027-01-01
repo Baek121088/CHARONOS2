@@ -57,19 +57,11 @@ Shift를 누르면 선택에 더하거나 뺍니다	Hold Shift to add to or remo
 두께	Width	太さ	粗细
 주석 표시	Show markup	注釈を表示	显示批注
 재생 구간에 이동할 북마크가 없습니다	No bookmark to go to in the playback range	再生範囲に移動できるブックマークがありません	播放范围内没有可跳转的书签
-프레임 메모	Frame notes	フレームメモ	帧备注
-메모 편집	Edit note	メモを編集	编辑备注
-메모 추가	Add note	メモを追加	添加备注
 북마크 해제	Remove bookmark	ブックマークを解除	取消书签
 북마크 추가	Add bookmark	ブックマークを追加	添加书签
 현재 프레임 북마크	Bookmark this frame	現在のフレームをブックマーク	为当前帧加书签
-프레임 메모 없음	No frame notes	フレームメモなし	没有帧备注
-재생 구간 밖의 메모입니다	This note is outside the playback range	再生範囲の外にあるメモです	该备注在播放范围之外
-프레임 {} 메모	Note for frame {}	フレーム {} のメモ	第 {} 帧备注
 제목	Title	タイトル	标题
-메모	Note	メモ	备注
 저장	Save	保存	保存
-메모 삭제	Delete note	メモを削除	删除备注
 영상을 불러오는 중	Loading video	動画を読み込み中	正在加载视频
 화면 맞추기	Fit to view	画面に合わせる	适应画面
 일시정지	Pause	一時停止	暂停
@@ -161,7 +153,6 @@ Shift를 누르면 선택에 더하거나 뺍니다	Hold Shift to add to or remo
 영상 포함 패키지로 저장	Save package with videos	動画入りパッケージで保存	保存为含视频的项目包
 주석 실행 취소	Undo markup	注釈を元に戻す	撤销批注
 주석 다시 실행	Redo markup	注釈をやり直す	重做批注
-현재 프레임 메모	Note for this frame	現在のフレームのメモ	当前帧备注
 북마크 추가 / 삭제	Add / remove bookmark	ブックマークの追加 / 解除	添加 / 取消书签
 이전 북마크	Previous bookmark	前のブックマーク	上一个书签
 다음 북마크	Next bookmark	次のブックマーク	下一个书签
@@ -475,7 +466,6 @@ Tab과 Enter는 쓸 수 없습니다.	Tab and Enter can't be used.	Tab と Enter
 원 도구	Circle tool	円ツール	圆形工具
 영상 더 진하게	Stronger video	動画を濃く	视频更浓
 영상 더 흐리게	Fainter video	動画を薄く	视频更淡
-북마크와 메모	Bookmarks and notes	ブックマークとメモ	书签和备注
 {}: 오디오 채널 구성을 지원하지 않습니다.	{}: This audio channel layout isn't supported.	{}: オーディオのチャンネル構成に対応していません。	{}：不支持该音频声道布局。
 재생 도중 오디오 샘플 형식이 바뀌었습니다.	The audio sample format changed during playback.	再生中にオーディオのサンプル形式が変わりました。	播放过程中音频采样格式发生变化。
 오디오 패킷이 너무 큽니다.	An audio packet is too large.	オーディオパケットが大きすぎます。	音频数据包过大。
@@ -610,7 +600,6 @@ CHARONOS가 실행 중입니다. 닫은 뒤 다시 시도하세요.	CHARONOS is 
 내장 아이콘	Built-in icons	内蔵アイコン	内置图标
 이미지를 열 수 없습니다.	Cannot open image.	画像を開けません。	无法打开图片。
 캔버스에서 제거	Remove from canvas	キャンバスから削除	从画布移除
-창 불투명도	Window opacity	ウィンドウの不透明度	窗口不透明度
 강조색	Accent color	アクセントカラー	强调色
 인터페이스 테마	Interface theme	テーマ	界面主题
 타임라인 테마	Timeline theme	タイムラインテーマ	时间线主题
@@ -622,3 +611,36 @@ CHARONOS가 실행 중입니다. 닫은 뒤 다시 시도하세요.	CHARONOS is 
 기능 검색	Search actions	機能を検索	搜索功能
 검색 결과가 없습니다.	No matches found.	該当する機能がありません。	未找到结果。
 미디어 아래	Below media	メディアの下	媒体下方
+피드백	Feedback	フィードバック	反馈
+댓글 달기	Add comment	コメントを付ける	添加评论
+여기에 댓글 달기	Comment here	ここにコメント	在此处评论
+댓글 편집	Edit comment	コメントを編集	编辑评论
+댓글 삭제	Delete comment	コメントを削除	删除评论
+댓글 입력	Write a comment	コメントを入力	输入评论
+댓글을 달 곳을 클릭하세요 · Esc로 취소	Click where the comment belongs · Esc to cancel	コメントを付ける場所をクリック · Escで取り消し	点击要评论的位置 · Esc 取消
+아직 피드백이 없습니다	No feedback yet	フィードバックはまだありません	暂无反馈
+프레임 {}	Frame {}	フレーム {}	第 {} 帧
+북마크와 피드백	Bookmarks and feedback	ブックマークとフィードバック	书签和反馈
+프로그램 투명도	Program transparency	プログラムの透明度	程序透明度
+투명하지 않게	Not transparent	透明にしない	不透明
+주석 {}개 선택됨	{} drawings selected	注釈{}個を選択中	已选择 {} 个批注
+취소선	Strikethrough	取り消し線	删除线
+코드	Code	コード	代码
+목록	List	リスト	列表
+인용	Quote	引用	引用
+메모 편집	Edit note	メモを編集	编辑备注
+메모	Note	メモ	备注
+메모 삭제	Delete note	メモを削除	删除备注
+현재 프레임 메모	Note for this frame	現在のフレームのメモ	当前帧备注
+댓글	Comment	コメント	评论
+북마크	Bookmark	ブックマーク	书签
+메모 입력	Write a note	メモを入力	输入备注
+영상의 원하는 곳에 댓글 달기	Comment anywhere on the video	動画の好きな場所にコメント	在视频任意位置评论
+댓글은 영상의 원하는 곳에, 메모는 프레임에 남습니다.	Comments stay at a place on the video, notes belong to a frame.	コメントは動画の好きな場所に、メモはフレームに残ります。	评论位于视频的任意位置，备注属于某一帧。
+재생 구간 밖의 피드백입니다	This feedback is outside the playback range	再生範囲の外にあるフィードバックです	该反馈在播放范围之外
+직접 입력	Custom	直接入力	自定义
+휘도 Y	Luma Y	輝度 Y	亮度 Y
+R 채널 보기	Show R channel	Rチャンネルを表示	显示 R 通道
+G 채널 보기	Show G channel	Gチャンネルを表示	显示 G 通道
+B 채널 보기	Show B channel	Bチャンネルを表示	显示 B 通道
+휘도 보기	Show luma	輝度を表示	显示亮度

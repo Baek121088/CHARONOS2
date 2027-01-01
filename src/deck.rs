@@ -156,10 +156,64 @@ fn custom(ctx: &Context, file: &str) -> Option<TextureHandle> {
     texture
 }
 
+/// A plate whose color deepens a little towards the bottom.
+fn plate(painter: &egui::Painter, r: Rect, color: Color32) {
+    const RADIUS: f32 = 8.0;
+    let hsva = egui::ecolor::Hsva::from(color);
+    let tone = |hue: f32, value: f32| {
+        let tone = egui::ecolor::Hsva {
+            h: (hsva.h + hue).rem_euclid(1.0),
+            v: (hsva.v * value).clamp(0.0, 1.0),
+            ..hsva
+        };
+        egui::Rgba::from(tone)
+    };
+    let (light, deep) = (tone(-0.01, 1.08), tone(0.015, 0.84));
+    let mix = |p: egui::Pos2| {
+        let part = ((p.y - r.top()) / r.height()).clamp(0.0, 1.0);
+        Color32::from(light * (1.0 - part) + deep * part)
+    };
+    let edge = |inset: f32| -> Vec<egui::Pos2> {
+        let (room, radius) = (r.shrink(inset), RADIUS - inset);
+        let corners = [
+            (room.right_bottom() - vec2(radius, radius), 0.0),
+            (room.left_bottom() + vec2(radius, -radius), 0.25),
+            (room.left_top() + vec2(radius, radius), 0.5),
+            (room.right_top() + vec2(-radius, radius), 0.75),
+        ];
+        let arc = |(center, turn): (egui::Pos2, f32)| {
+            (0..=6).map(move |step| {
+                let angle = (turn + step as f32 / 24.0) * std::f32::consts::TAU;
+                center + radius * egui::Vec2::angled(angle)
+            })
+        };
+        corners.into_iter().flat_map(arc).collect()
+    };
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(r.center(), mix(r.center()));
+    // The last ring fades out, which smooths the edge.
+    let soft = 0.5 / painter.pixels_per_point();
+    let (inner, outer) = (edge(soft), edge(-soft));
+    let count = inner.len() as u32;
+    for &p in &inner {
+        mesh.colored_vertex(p, mix(p));
+    }
+    for &p in &outer {
+        mesh.colored_vertex(p, Color32::TRANSPARENT);
+    }
+    for i in 0..count {
+        let j = (i + 1) % count;
+        mesh.add_triangle(0, 1 + i, 1 + j);
+        mesh.add_triangle(1 + i, 1 + count + i, 1 + j);
+        mesh.add_triangle(1 + j, 1 + count + i, 1 + count + j);
+    }
+    painter.add(mesh);
+}
+
 impl Tile {
     fn paint(&self, ui: &Ui, r: Rect) {
         let bg = Color32::from_rgb(self.color[0], self.color[1], self.color[2]);
-        fill(ui.painter(), r, 7, bg);
+        plate(ui.painter(), r, bg);
         let ink = if u32::from(bg.r()) * 299 + u32::from(bg.g()) * 587 + u32::from(bg.b()) * 114
             > 155000
         {
@@ -349,7 +403,7 @@ impl Deck {
                     let response = ui.interact(r, ui.id().with(index), Sense::click());
                     tile.paint(ui, r);
                     if response.hovered() {
-                        outline(ui.painter(), r, 7, accent());
+                        outline(ui.painter(), r, 8, accent());
                     }
                     if response.clicked() {
                         run = Some(tile.command);
@@ -437,10 +491,15 @@ fn results(text: &str) -> Vec<Command> {
             Command::Tool(6) => "네모 사각형 직사각형",
             Command::Tool(7) => "동그라미 타원",
             Command::Tool(3) => "글자 문자 텍스트",
-            Command::Note => "노트 메모 note",
+            Command::Note => "노트 메모 피드백 note memo feedback",
+            Command::Comment => "댓글 피드백 코멘트 comment feedback",
             Command::Bookmark => "마커 북마크 표시",
             Command::Undo => "되돌리기 취소",
             Command::Redo => "다시실행",
+            Command::Red => "빨강 적색 채널 red channel",
+            Command::Green => "초록 녹색 채널 green channel",
+            Command::Blue => "파랑 청색 채널 blue channel",
+            Command::Luma => "밝기 명도 흑백 채널 luma luminance",
             Command::Settings => "환경설정 옵션 설정",
             _ => "",
         };

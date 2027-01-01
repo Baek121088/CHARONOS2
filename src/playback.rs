@@ -16,6 +16,10 @@ const THUMBNAIL_LIMIT: usize = 48;
 /// the library takes, and up to 96 MB for each video in use.
 const DECODER_BYTES: usize = 256 << 20;
 
+/// Possible speeds in percent.
+const SPEEDS: std::ops::RangeInclusive<f64> = 5.0..=1000.0;
+/// Outside of these, sound is only a noise and is left out.
+const AUDIBLE: std::ops::RangeInclusive<f64> = 0.25..=4.0;
 const AUDIO_STALL_SECONDS: f64 = 3.0;
 
 struct Clock {
@@ -187,6 +191,21 @@ impl Movies {
 
     pub fn set_quality(&mut self, quality: media::PreviewQuality) {
         self.quality = quality;
+    }
+
+    /// A speed in the words of the user: "1.35", "1,35", "1.35x" or "135%".
+    pub fn read_speed(text: &str) -> Option<u16> {
+        let text = text.trim().replace(',', ".");
+        let (text, unit) = match text.strip_suffix('%') {
+            Some(text) => (text, 1.0),
+            None => (text.trim_end_matches(['x', 'X', '×']), 100.0),
+        };
+        let percent = (text.trim().parse::<f64>().ok()? * unit).round();
+        SPEEDS.contains(&percent).then_some(percent as u16)
+    }
+
+    pub fn speed_name(&self) -> String {
+        self.speed_factor().to_string()
     }
 
     pub fn speed_factor(&self) -> f64 {
@@ -362,7 +381,7 @@ impl Movies {
             let origin = clip.time(timeline.frame);
             let mut audio = None;
             // Dragging the range would restart the sound on every frame, so it waits for the release.
-            if clip.has_audio() && !timeline.adjusting {
+            if clip.has_audio() && !timeline.adjusting && AUDIBLE.contains(&speed) {
                 let span = Span {
                     from: media::seconds(origin),
                     range: media::seconds(begin)..media::seconds(finish),
@@ -523,6 +542,25 @@ mod tests {
         assert_eq!(timeline.frame, 24);
         movies.advance(0, &mut timeline, 21.5);
         assert_eq!((timeline.frame, timeline.playing), (36, true));
+    }
+
+    #[test]
+    fn speeds_are_read_the_way_people_write_them() {
+        for (text, percent) in [
+            ("1.35", Some(135)),
+            (" 0,5 ", Some(50)),
+            ("2x", Some(200)),
+            ("80%", Some(80)),
+            ("0.05", Some(5)),
+            ("10", Some(1000)),
+            ("0", None),
+            ("11", None),
+            ("-1", None),
+            ("빠르게", None),
+            ("NaN", None),
+        ] {
+            assert_eq!(Movies::read_speed(text), percent, "{text}");
+        }
     }
 
     #[test]

@@ -40,7 +40,7 @@ impl Panel {
             Self::Media => tr("미디어"),
             Self::Tools => tr("주석"),
             Self::Viewer => tr("뷰어"),
-            Self::Notes => tr("프레임 메모"),
+            Self::Notes => tr("피드백"),
             Self::Timeline => tr("타임라인"),
         }
     }
@@ -599,6 +599,12 @@ impl Dock {
     }
 
     /// The separate windows are gone until the workspace opens again.
+    pub fn has_windows(&self) -> bool {
+        Panel::ALL
+            .into_iter()
+            .any(|panel| self.place(panel) == Place::Floating)
+    }
+
     pub fn close_windows(&mut self) {
         self.owned = [false; 6];
         self.moving = None;

@@ -43,11 +43,46 @@ pub struct FrameNote {
     pub text: String,
 }
 
+/// A remark at a place of a picture, written in Markdown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Comment {
+    pub id: String,
+    pub frame: u32,
+    /// Relative to the picture, like the drawings.
+    pub at: [f32; 2],
+    pub text: String,
+}
+
+impl Comment {
+    fn read(value: &Value) -> Option<Self> {
+        let frame = u32::try_from(value["frame"].as_u64()?).ok()?;
+        let text = value["text"].as_str()?.to_owned();
+        (frame <= MAX_FRAME && !text.trim().is_empty()).then_some(Self {
+            id: value["id"].as_str().map_or_else(|| new_id("c"), Into::into),
+            frame,
+            at: read_board_position(&value["at"])?,
+            text,
+        })
+    }
+
+    fn to_json(&self) -> Value {
+        json!({"id": self.id, "frame": self.frame, "at": self.at, "text": self.text})
+    }
+}
+
+/// One step to undo: the keys it changed, and the frame to show for it.
 struct Edit {
+    frame: u32,
+    changes: Vec<Change>,
+}
+
+struct Change {
     frame: u32,
     before: Option<Drawings>,
     after: Option<Drawings>,
 }
+
+pub type Keys = BTreeMap<u32, Drawings>;
 
 #[derive(Default)]
 struct Source {
@@ -63,8 +98,16 @@ struct Source {
     board_position: Option<[f32; 2]>,
     board_edited: bool,
     board_hidden: bool,
+    /// First and last frame to play, unless it is all of the video.
+    range: Option<(u32, u32)>,
+    /// Where the playhead was left.
+    playhead: u32,
+    view_edited: bool,
     /// A key shows until the next one, like in the C++ version; an empty one shows nothing.
-    keys: BTreeMap<u32, Drawings>,
+    keys: Keys,
+    /// In the order of their frames.
+    comments: Vec<Comment>,
+    comments_edited: bool,
     notes: BTreeMap<u32, FrameNote>,
     note_edits: BTreeSet<u32>,
     bookmarks: BTreeSet<u32>,
@@ -205,8 +248,16 @@ impl Project {
                 segment,
                 folder: source["folder"].as_str().unwrap_or_default().into(),
                 keys: read_keys(&source["annotations"]),
+                comments: {
+                    let list = source["charonosComments"].as_array().into_iter().flatten();
+                    let mut list: Vec<_> = list.filter_map(Comment::read).collect();
+                    list.sort_by_key(|comment| comment.frame);
+                    list
+                },
                 notes: read_notes(&source["notes"], &source["noteTitles"]),
                 bookmarks: read_bookmarks(&source["keyframes"]),
+                range: read_range(&source["charonosRange"]),
+                playhead: source["charonosPlayhead"].as_u64().unwrap_or(0) as u32,
                 board_hidden: source["charonosBoardHidden"].as_bool().unwrap_or(false),
                 board_position: read_board_position(&source["charonosBoardPosition"]),
                 ..Default::default()
@@ -465,6 +516,30 @@ impl Project {
         }
     }
 
+    /// The part to play, where it isn't the whole video, and the frame that was left.
+    pub fn view(&self, video: &Path) -> (Option<(u32, u32)>, u32) {
+        self.known(video)
+            .map_or((None, 0), |source| (source.range, source.playhead))
+    }
+
+    pub fn set_range(&mut self, video: &Path, range: Option<(u32, u32)>) {
+        let source = self.source(video);
+        if source.range != range {
+            source.range = range;
+            source.view_edited = true;
+            self.dirty = true;
+        }
+    }
+
+    /// Only kept when something else gets saved: looking around changes no project.
+    pub fn set_playhead(&mut self, video: &Path, frame: u32) {
+        let source = self.source(video);
+        if source.playhead != frame {
+            source.playhead = frame;
+            source.view_edited = true;
+        }
+    }
+
     pub fn notes(&self, video: &Path) -> Option<&BTreeMap<u32, FrameNote>> {
         self.known(video).map(|source| &source.notes)
     }
@@ -481,6 +556,41 @@ impl Project {
         }
         source.note_edits.insert(frame);
         self.dirty = true;
+    }
+
+    pub fn comments(&self, video: &Path) -> &[Comment] {
+        self.known(video).map_or(&[], |source| &source.comments)
+    }
+
+    /// Add a comment, or replace the one with the same id.
+    pub fn set_comment(&mut self, video: &Path, comment: Comment) {
+        let source = self.source(video);
+        let comments = &mut source.comments;
+        if let Some(old) = comments.iter_mut().find(|old| old.id == comment.id) {
+            if *old == comment {
+                return;
+            }
+            *old = comment;
+        } else {
+            comments.push(comment);
+        }
+        comments.sort_by_key(|comment| comment.frame);
+        source.comments_edited = true;
+        self.dirty = true;
+    }
+
+    pub fn remove_comment(&mut self, video: &Path, id: &str) {
+        let source = self.source(video);
+        source.comments.retain(|comment| comment.id != id);
+        source.comments_edited = true;
+        self.dirty = true;
+    }
+
+    /// Frames with anything written about them.
+    pub fn remarks(&self, video: &Path) -> BTreeSet<u32> {
+        let notes = self.notes(video).into_iter().flatten().map(|note| *note.0);
+        let comments = self.comments(video).iter().map(|comment| comment.frame);
+        notes.chain(comments).collect()
     }
 
     pub fn bookmarks(&self, video: &Path) -> Option<&BTreeSet<u32>> {
@@ -589,19 +699,54 @@ impl Project {
         };
     }
 
+    pub fn keys(&self, video: &Path) -> Keys {
+        self.known(video)
+            .map_or_else(Keys::new, |source| source.keys.clone())
+    }
+
+    /// Show the `original` keys with those of one range moved or stretched to another one.
+    pub fn retime(&mut self, video: &Path, original: &Keys, from: (u32, u32), to: (u32, u32)) {
+        self.source(video).keys = retimed(original, from, to);
+    }
+
+    /// Make one step to undo of everything since the `original` keys.
+    pub fn commit_keys(&mut self, video: &Path, frame: u32, original: &Keys) -> bool {
+        let source = self.source(video);
+        let frames: BTreeSet<_> = original.keys().chain(source.keys.keys()).collect();
+        let changes: Vec<_> = frames
+            .into_iter()
+            .filter(|frame| original.get(frame) != source.keys.get(frame))
+            .map(|&frame| Change {
+                frame,
+                before: original.get(&frame).cloned(),
+                after: source.keys.get(&frame).cloned(),
+            })
+            .collect();
+        self.remember(video, Edit { frame, changes })
+    }
+
     /// Finish an edit that started from `before`. Returns whether anything changed.
     pub fn commit(&mut self, video: &Path, frame: u32, before: Option<Drawings>) -> bool {
-        let source = self.source(video);
-        let after = source.keys.get(&frame).cloned();
-        if before == after {
+        let after = self.key(video, frame);
+        let changes = if before == after {
+            Vec::new()
+        } else {
+            vec![Change {
+                frame,
+                before,
+                after,
+            }]
+        };
+        self.remember(video, Edit { frame, changes })
+    }
+
+    fn remember(&mut self, video: &Path, edit: Edit) -> bool {
+        if edit.changes.is_empty() {
             return false;
         }
+        let source = self.source(video);
         source.redo.clear();
-        source.undo.push_back(Edit {
-            frame,
-            before,
-            after,
-        });
+        source.undo.push_back(edit);
         if source.undo.len() > UNDO_STEPS {
             source.undo.pop_front();
         }
@@ -618,11 +763,13 @@ impl Project {
         } else {
             source.undo.pop_back()?
         };
-        let (frame, state) = (edit.frame, if redo { &edit.after } else { &edit.before });
-        match state {
-            Some(drawings) => source.keys.insert(frame, drawings.clone()),
-            None => source.keys.remove(&frame),
-        };
+        let frame = edit.frame;
+        for change in &edit.changes {
+            match if redo { &change.after } else { &change.before } {
+                Some(drawings) => source.keys.insert(change.frame, drawings.clone()),
+                None => source.keys.remove(&change.frame),
+            };
+        }
         if redo {
             source.undo.push_back(edit);
         } else {
@@ -765,6 +912,8 @@ impl Project {
                 && !source.name_edited
                 && !source.folder_edited
                 && !source.board_edited
+                && !source.comments_edited
+                && !source.view_edited
                 && source.note_edits.is_empty()
                 && source.bookmark_edits.is_empty()
             {
@@ -786,6 +935,14 @@ impl Project {
             if source.board_edited {
                 entry["charonosBoardPosition"] = json!(source.board_position);
                 entry["charonosBoardHidden"] = json!(source.board_hidden);
+            }
+            if source.view_edited {
+                entry["charonosRange"] = json!(source.range);
+                entry["charonosPlayhead"] = json!(source.playhead);
+            }
+            if source.comments_edited {
+                let list = source.comments.iter().map(Comment::to_json).collect();
+                entry["charonosComments"] = Value::Array(list);
             }
             for &frame in &source.note_edits {
                 let note = source.notes.get(&frame);
@@ -837,6 +994,8 @@ impl Project {
             source.name_edited = false;
             source.folder_edited = false;
             source.board_edited = false;
+            source.comments_edited = false;
+            source.view_edited = false;
             source.note_edits.clear();
             source.bookmark_edits.clear();
             source.edited = false;
@@ -861,6 +1020,36 @@ fn session_pointer(document: &Value) -> Option<String> {
             .then(|| format!("/sessions/{current}"));
     }
     document["sources"].is_array().then(String::new)
+}
+
+/// Keys of a range at their place in another one. No two of them fall together, and they replace
+/// what they land on.
+fn retimed(original: &Keys, from: (u32, u32), to: (u32, u32)) -> Keys {
+    let length = f64::from(from.1.saturating_sub(from.0)).max(1.0);
+    let scale = f64::from(to.1.saturating_sub(to.0)) / length;
+    let picked: Vec<_> = original.range(from.0..=from.1).collect();
+    let mut frames: Vec<u32> = Vec::new();
+    for (frame, _) in &picked {
+        let at = to.0 + (f64::from(**frame - from.0) * scale).round() as u32;
+        frames.push(frames.last().map_or(at, |last| at.max(last + 1)));
+    }
+    let mut limit = to.1;
+    for frame in frames.iter_mut().rev() {
+        *frame = (*frame).min(limit);
+        limit = frame.saturating_sub(1).max(to.0);
+    }
+    let mut keys = original.clone();
+    keys.retain(|frame, _| !(from.0..=from.1).contains(frame));
+    for (at, (_, drawings)) in frames.into_iter().zip(picked) {
+        keys.insert(at, drawings.clone());
+    }
+    keys
+}
+
+fn read_range(value: &Value) -> Option<(u32, u32)> {
+    let frame = |index: usize| u32::try_from(value[index].as_u64()?).ok();
+    let (start, end) = (frame(0)?, frame(1)?);
+    (start <= end && end <= MAX_FRAME).then_some((start, end))
 }
 
 fn read_board_position(value: &Value) -> Option<[f32; 2]> {
@@ -1461,6 +1650,62 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    #[test]
+    fn a_range_of_keys_moves_and_stretches_as_one_step() {
+        let video = Path::new("clip.mp4");
+        let mut project = Project::default();
+        for frame in [10, 12, 15, 40] {
+            project.set(video, frame, Some(vec![dot()]));
+        }
+        let original = project.keys(video);
+        let frames = |project: &Project| project.marks(video);
+        project.retime(video, &original, (10, 15), (30, 35));
+        assert_eq!(frames(&project), [30, 32, 35, 40]);
+        // On the way it may pass over others without taking them along.
+        project.retime(video, &original, (10, 15), (35, 40));
+        assert_eq!(frames(&project), [35, 37, 40]);
+        project.retime(video, &original, (10, 15), (20, 25));
+        assert_eq!(frames(&project), [20, 22, 25, 40]);
+        assert!(project.commit_keys(video, 20, &original));
+        assert_eq!(project.undo(video, false), Some(20));
+        assert_eq!(frames(&project), [10, 12, 15, 40]);
+        project.undo(video, true);
+        assert_eq!(frames(&project), [20, 22, 25, 40]);
+        // Stretched and squeezed; none gets lost.
+        project.retime(video, &original, (10, 15), (10, 20));
+        assert_eq!(frames(&project), [10, 14, 20, 40]);
+        project.retime(video, &original, (10, 15), (10, 12));
+        assert_eq!(frames(&project), [10, 11, 12, 40]);
+    }
+
+    #[test]
+    fn comments_keep_their_place_and_text() {
+        let folder = folder("comments");
+        let video = self::video(folder.join("clip.mp4"));
+        let file = folder.join("review.frvm");
+        let mut project = Project::default();
+        let comment = |id: &str, frame| Comment {
+            id: id.into(),
+            frame,
+            at: [0.25, 0.5],
+            text: "**중요** 여기".into(),
+        };
+        project.set_comment(&video.path, comment("b", 9));
+        project.set_comment(&video.path, comment("a", 3));
+        std::fs::write(&video.path, b"x").unwrap();
+        project.save(&file, std::slice::from_ref(&video)).unwrap();
+        let mut again = Project::load(&file).unwrap();
+        again.connect(&video.path);
+        assert_eq!(
+            again.comments(&video.path),
+            [comment("a", 3), comment("b", 9)]
+        );
+        again.remove_comment(&video.path, "a");
+        again.save(&file, &[video]).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("\"a\""));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

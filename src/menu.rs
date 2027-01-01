@@ -186,31 +186,45 @@ struct Beside {
     list: Id,
     row: Rect,
     rect: Rect,
-    /// When the pointer left the row and the list.
-    away: Option<f64>,
+    /// When the pointer last was on the row or the list, or on its way to the list.
+    near: f64,
     /// Opened with the keyboard, so it doesn't matter where the pointer rests.
     by_key: bool,
 }
 
 impl Beside {
-    /// Time to cross another row on the way to the list.
+    /// Time to go on after a slanted way to the list, or after slipping off the menu.
     const PATIENCE: f64 = 0.16;
 
     /// Whether the list stays open with the pointer where it is now.
     fn stays(&mut self, ctx: &egui::Context) -> bool {
-        let (at, moved, now) = ctx.input(|input| {
+        let (at, way, now) = ctx.input(|input| {
             let pointer = &input.pointer;
-            let moved = pointer.delta() != egui::Vec2::ZERO;
-            (pointer.latest_pos(), moved, input.time)
+            (pointer.latest_pos(), pointer.delta(), input.time)
         });
-        self.by_key &= !moved;
+        self.by_key &= way == egui::Vec2::ZERO;
         // The gap between the row and the list belongs to the row.
         let row = self.row.expand2(vec2(f32::from(MARGIN) + 6.0, 0.5));
         if self.by_key || at.is_some_and(|at| row.contains(at) || self.rect.contains(at)) {
-            self.away = None;
+            self.near = now;
             return true;
         }
-        let waited = now - *self.away.get_or_insert(now);
+        // On another row the next list opens at once, unless the pointer is heading for this one.
+        if let Some(at) = at.filter(|at| row.x_range().contains(at.x)) {
+            let edge = if self.rect.center().x > row.center().x {
+                self.rect.left()
+            } else {
+                self.rect.right()
+            };
+            let steps = (edge - at.x) / way.x;
+            let target = self.rect.y_range().expand(10.0);
+            if steps.is_finite() && steps > 0.0 && target.contains(at.y + way.y * steps) {
+                self.near = now;
+            } else if way != egui::Vec2::ZERO && way.y.abs() > way.x.abs() {
+                return false;
+            }
+        }
+        let waited = now - self.near;
         if waited < Self::PATIENCE {
             let rest = Self::PATIENCE - waited;
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(rest));
@@ -244,7 +258,7 @@ pub fn list(
                 list,
                 row: row.rect,
                 rect: Rect::NOTHING,
-                away: None,
+                near: ui.input(|input| input.time),
                 by_key,
             };
             ui.data_mut(|data| data.insert_temp(menu, beside));
@@ -300,8 +314,11 @@ fn panel(
                     ui.spacing_mut().item_spacing.y = 0.0;
                     // Lists longer than the window scroll.
                     let height = ui.ctx().screen_rect().height() - 40.0;
+                    // The area offers only the room it had before, or what is left below it.
+                    ui.set_max_height(height);
                     egui::ScrollArea::vertical()
                         .max_height(height)
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                         .show(ui, |ui| ui.push_id(0, contents).inner)
                         .inner
                 })
@@ -373,6 +390,64 @@ pub fn show(ui: &Ui, id: Id, trigger: Option<Pos2>, contents: impl FnOnce(&mut U
     {
         ui.memory_mut(|memory| memory.close_popup());
     }
+}
+
+/// A number that is typed in beside its name. Returns what was entered so far, and whether it was
+/// finished with Enter.
+pub fn number(ui: &mut Ui, name: &str, now: &str, unit: &str) -> (Option<String>, bool) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW + 4.0), Sense::hover());
+    let painter = ui.painter();
+    painter.text(
+        rect.left_center() + vec2(INSET, 0.0),
+        egui::Align2::LEFT_CENTER,
+        name,
+        egui::FontId::proportional(13.0),
+        TEXT,
+    );
+    painter.text(
+        rect.right_center() - vec2(9.0, 0.0),
+        egui::Align2::RIGHT_CENTER,
+        unit,
+        egui::FontId::proportional(13.0),
+        MUTED,
+    );
+    let room = Rect::from_min_max(
+        pos2(rect.right() - 82.0, rect.top() + 3.0),
+        pos2(rect.right() - 24.0, rect.bottom() - 3.0),
+    );
+    let id = ui.id().with(("number", name));
+    let mut text = ui
+        .data(|data| data.get_temp::<String>(id))
+        .unwrap_or_else(|| now.to_owned());
+    let edit = egui::TextEdit::singleline(&mut text)
+        .id(id.with("text"))
+        .font(egui::FontId::proportional(13.0))
+        .margin(egui::Margin::symmetric(7, 3))
+        .char_limit(6);
+    let field = ui.put(room, edit);
+    if field.gained_focus() {
+        // What is typed replaces the old number.
+        let mut state = egui::TextEdit::load_state(ui.ctx(), field.id).unwrap_or_default();
+        let all = egui::text::CCursorRange::two(
+            egui::text::CCursor::new(0),
+            egui::text::CCursor::new(text.chars().count()),
+        );
+        state.cursor.set_char_range(Some(all));
+        state.store(ui.ctx(), field.id);
+    }
+    let done = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+    if field.has_focus() {
+        ui.data_mut(|data| data.insert_temp(id, text.clone()));
+    } else {
+        ui.data_mut(|data| data.remove::<String>(id));
+    }
+    (
+        field
+            .changed()
+            .then(|| text.clone())
+            .or(done.then_some(text)),
+        done,
+    )
 }
 
 /// Choices for a list, with a tick at the present one. Returns whether one was clicked.

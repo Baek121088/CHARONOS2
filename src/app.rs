@@ -2,6 +2,7 @@ use crate::lang::{say, tr};
 use crate::{
     annotation::PenStyle,
     canvas::{self, AnnotationMenu, Canvas, EraserStyle, Pen, SelectStyle, Sheet, Tool},
+    channel::Channel,
     chrome, controls, dialog,
     dock::{self, Dock, Panel, Place},
     download::Downloader,
@@ -13,7 +14,8 @@ use crate::{
     onion::{self, Onion},
     playback::Movies,
     playblast::{self, Playblast},
-    project::{self, FrameNote, Project},
+    project::{self, Comment, FrameNote, Project},
+    rich::{self, Rich},
     settings::{self, Settings, Start},
     shortcuts::{Command, hint, with_hint},
     timeline::{Marks, Modes, Timeline},
@@ -100,11 +102,57 @@ struct FolderEdit {
     focus: bool,
 }
 
-struct NoteEdit {
+/// What feedback is about.
+#[derive(Clone, PartialEq)]
+enum About {
+    /// A whole frame: a memo.
+    Frame,
+    /// A place of the picture. A new comment has no id yet.
+    Place { id: Option<String>, at: egui::Pos2 },
+}
+
+/// How writing feedback ends.
+#[derive(Clone, Copy, PartialEq)]
+enum Choice {
+    Save,
+    Delete,
+    Cancel,
+}
+
+/// A comment is a few plain words, a memo is Markdown.
+enum Words {
+    Comment(String),
+    Memo(rich::Editor),
+}
+
+impl Words {
+    fn is_blank(&self) -> bool {
+        match self {
+            Self::Comment(text) => text.trim().is_empty(),
+            Self::Memo(editor) => editor.rich.is_blank(),
+        }
+    }
+}
+
+struct FeedbackEdit {
+    video: PathBuf,
     frame: u32,
-    note: FrameNote,
-    existing: bool,
-    focus_body: bool,
+    about: About,
+    /// Only older projects have one.
+    title: String,
+    words: Words,
+    composing: bool,
+    /// Where its pin is on the screen.
+    pin: Option<egui::Pos2>,
+    opened: bool,
+}
+
+/// A comment on the screen.
+struct Pin {
+    number: usize,
+    at: egui::Pos2,
+    lit: bool,
+    faint: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -210,6 +258,8 @@ struct Board {
     selected: Option<usize>,
     /// Where the pointer has the moved card, before it catches an edge.
     held: egui::Vec2,
+    /// It was shown already, so its view is up to the user.
+    seen: bool,
 }
 
 impl Board {
@@ -283,7 +333,7 @@ pub struct Prototype {
     indexed_library: Option<(usize, usize, bool)>,
     compare_pair: [usize; 2],
     quad: [usize; 4],
-    channels: HashMap<usize, Color32>,
+    channels: HashMap<usize, Channel>,
     source: usize,
     /// The video whose drawings are being changed; mostly the source itself.
     marked: usize,
@@ -336,7 +386,13 @@ pub struct Prototype {
     video_opacity: u8,
     clip_opacities: HashMap<PathBuf, u8>,
     hint: Option<(String, f64)>,
-    note_edit: Option<NoteEdit>,
+    feedback: Option<FeedbackEdit>,
+    /// The next click on a picture says where a comment goes.
+    placing: bool,
+    /// The timeline shows what the project has for this video.
+    ranged: Option<PathBuf>,
+    /// Keys being moved on the timeline, as they were before.
+    retiming: Option<(PathBuf, project::Keys)>,
     pending_action: Option<PendingAction>,
     approved_close: bool,
     timeline: Timeline,
@@ -416,7 +472,10 @@ impl Prototype {
             video_opacity: 100,
             clip_opacities: HashMap::new(),
             hint: None,
-            note_edit: None,
+            feedback: None,
+            placing: false,
+            ranged: None,
+            retiming: None,
             pending_action: None,
             approved_close: false,
             timeline,
@@ -539,6 +598,7 @@ impl Prototype {
             annotations_visible: self.annotation_visible,
             viewer_mode: self.dock.is_focused(),
             pinned: self.pinned,
+            opacity: self.settings.opacity,
             home: self.home.is_some(),
         };
         let ctx = ui.ctx().clone();
@@ -556,6 +616,7 @@ impl Prototype {
             )
         };
         match chosen {
+            Some(chrome::Action::Opacity(percent)) => self.settings.opacity = percent,
             Some(chrome::Action::Pin) => self.toggle_pin(&ctx),
             Some(chrome::Action::ViewerMode) => self.toggle_viewer_mode(),
             Some(chrome::Action::FullScreen) => self.set_full(true, &ctx),
@@ -577,7 +638,8 @@ impl Prototype {
             Some(chrome::Action::Package) => self.save_package(&ctx),
             Some(chrome::Action::Undo) => self.undo(false, now),
             Some(chrome::Action::Redo) => self.undo(true, now),
-            Some(chrome::Action::EditNote) => self.open_note(self.timeline.frame),
+            Some(chrome::Action::EditNote) => self.open_note(),
+            Some(chrome::Action::Comment) => self.place_comment(),
             Some(chrome::Action::Settings) => self.open_settings(),
             Some(chrome::Action::Export) => self.open_export(&ctx),
             Some(chrome::Action::ToggleBookmark) => self.toggle_bookmark(),
@@ -696,7 +758,7 @@ impl Prototype {
             self.deck_editor = None;
         }
         self.edit_folder(ctx);
-        self.note_dialog(ctx);
+        self.feedback_card(ctx, area);
         self.save_dialog(ctx);
         self.settings_dialog(ctx);
         if self.about_open {
@@ -979,12 +1041,7 @@ impl Prototype {
         }
         let annotations = self.annotated_frames();
         let (video, project) = self.review();
-        let notes: Vec<_> = project
-            .notes(video)
-            .into_iter()
-            .flatten()
-            .map(|(&frame, _)| frame)
-            .collect();
+        let notes: Vec<_> = project.remarks(video).into_iter().collect();
         let bookmarks: Vec<_> = project
             .bookmarks(video)
             .into_iter()
@@ -1011,6 +1068,7 @@ impl Prototype {
             },
             &mut modes,
         );
+        self.move_keys();
         if modes.viewer != self.dock.is_focused() {
             self.toggle_viewer_mode();
         }
@@ -1019,6 +1077,29 @@ impl Prototype {
             self.open_playblast(false, ui.ctx());
         } else if modes.export {
             self.open_export(ui.ctx());
+        }
+    }
+
+    /// Take the keys of the selected range along with its handles.
+    fn move_keys(&mut self) {
+        let Some(change) = self.timeline.retime.take() else {
+            return;
+        };
+        if self.retiming.is_none() {
+            self.finish_text();
+            let Some(clip) = self.movies.clips.get(self.source) else {
+                return;
+            };
+            self.retiming = Some((clip.path.clone(), self.drawings.keys(&clip.path)));
+        }
+        let Some((video, before)) = &self.retiming else {
+            return;
+        };
+        self.drawings.retime(video, before, change.from, change.to);
+        if change.done {
+            let frame = self.timeline.frame;
+            self.drawings.commit_keys(video, frame, before);
+            self.retiming = None;
         }
     }
 
@@ -1544,6 +1625,7 @@ impl Prototype {
             return;
         }
         self.finish_text();
+        self.keep_playhead();
         self.canvas.reset();
         // Several videos stay where they are: only the chosen one changes.
         if self.layout == Layout::Single {
@@ -1558,6 +1640,42 @@ impl Prototype {
         self.marked = selected;
         if !self.movies.clips.is_empty() {
             self.movies.open_clip(selected, &mut self.timeline);
+            self.restore_range();
+        }
+    }
+
+    /// Keep the part to play with the video it belongs to.
+    fn keep_range(&mut self) {
+        let Some(clip) = self.movies.clips.get(self.source) else {
+            return;
+        };
+        if self.ranged.as_ref() != Some(&clip.path)
+            || self.timeline.last_frame != clip.last_frame
+            || self.timeline.adjusting
+        {
+            return;
+        }
+        let range = self.timeline.bounds();
+        let range = (range != (0, clip.last_frame)).then_some(range);
+        self.drawings.set_range(&clip.path, range);
+    }
+
+    /// Show the part and the frame of the chosen video as they were left.
+    fn restore_range(&mut self) {
+        let Some(clip) = self.movies.clips.get(self.source) else {
+            return;
+        };
+        let (range, frame) = self.drawings.view(&clip.path);
+        self.timeline.restore(range, frame);
+        self.ranged = Some(clip.path.clone());
+    }
+
+    fn keep_playhead(&mut self) {
+        self.keep_range();
+        if let Some(clip) = self.movies.clips.get(self.source)
+            && self.ranged.as_ref() == Some(&clip.path)
+        {
+            self.drawings.set_playhead(&clip.path, self.timeline.frame);
         }
     }
 
@@ -1618,12 +1736,16 @@ impl Prototype {
         if !bounds.is_positive() {
             return;
         }
-        let available = self.board_stage.shrink(14.0);
+        let mut available = self.board_stage.shrink(14.0);
+        // The names stand above the cards.
+        available.min.y += 24.0;
         let scale = (available.width() / bounds.width())
             .min(available.height() / bounds.height())
             .clamp(0.05, 4.0);
         self.board.camera = Camera {
-            offset: -bounds.center().to_vec2() * scale,
+            offset: available.center()
+                - self.board_stage.center()
+                - bounds.center().to_vec2() * scale,
             scale,
         };
     }
@@ -1962,66 +2084,338 @@ impl Prototype {
         }
     }
 
-    fn open_note(&mut self, frame: u32) {
+    /// Ask for the place of a new comment, or stop asking.
+    fn place_comment(&mut self) {
+        if self.movies.clips.is_empty() || self.movies.shown().is_none() {
+            return;
+        }
+        self.finish_text();
+        self.timeline.playing = false;
+        self.placing = !self.placing;
+        if self.placing {
+            self.annotation_visible = true;
+        }
+    }
+
+    /// Show where a comment would go, and begin one at a click. Returns whether that goes on.
+    fn place_here(
+        &mut self,
+        ui: &Ui,
+        stage: Rect,
+        tiles: &[(usize, Rect)],
+        press: Option<egui::Pos2>,
+    ) -> bool {
+        if !self.placing {
+            return false;
+        }
+        if self.in_dialog() || menu::secondary_at(ui, stage).is_some() {
+            self.placing = false;
+            return false;
+        }
+        for &(source, image) in tiles {
+            if let Some(sheet) = sheet(&self.movies, self.source, source, image, stage) {
+                for drawing in self.drawings.shown(sheet.video, sheet.frame) {
+                    let opacity = self.drawings.layer_opacity(drawing);
+                    sheet.paint(ui.painter(), drawing, opacity);
+                }
+            }
+        }
+        let (pins, _) = self.pins(ui, stage, tiles);
+        let painter = ui.painter().with_clip_rect(stage);
+        paint_pins(&painter, &pins);
+        let text = painter.layout_no_wrap(
+            tr("댓글을 달 곳을 클릭하세요 · Esc로 취소").into(),
+            FontId::proportional(12.5),
+            STRONG,
+        );
+        let at = pos2(stage.center().x, stage.top() + 24.0);
+        let plate = Rect::from_center_size(at, text.size() + vec2(26.0, 14.0));
+        fill(&painter, plate, 8, RAISED);
+        outline(&painter, plate, 8, accent());
+        painter.galley(at - text.size() / 2.0, text, STRONG);
+        let hover = ui.input(|input| input.pointer.hover_pos());
+        if let Some(at) = hover
+            .filter(|&at| stage.contains(at) && ui.ctx().layer_id_at(at) == Some(ui.layer_id()))
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            let number = pins.len() + 1;
+            paint_pins(
+                &painter,
+                &[Pin {
+                    number,
+                    at,
+                    lit: false,
+                    faint: true,
+                }],
+            );
+        }
+        if let Some(at) = press {
+            let tile = tiles.iter().rev().find(|(_, image)| image.contains(at));
+            let tile = tile.or_else(|| tiles.iter().find(|tile| tile.0 == self.source));
+            if let Some(&(source, image)) = tile {
+                self.begin_comment(source, image, at);
+            }
+        }
+        true
+    }
+
+    /// Write a new comment at a point of the screen.
+    fn begin_comment(&mut self, source: usize, image: Rect, at: egui::Pos2) {
+        self.placing = false;
+        let Some(frame) = frame_of(&self.movies, self.source, source) else {
+            return;
+        };
+        self.finish_text();
+        if let Some(shown) = self.movies.shown() {
+            self.timeline.seek(shown);
+        }
+        self.annotation_visible = true;
+        self.feedback = Some(FeedbackEdit {
+            video: self.movies.clips[source].path.clone(),
+            frame,
+            about: About::Place {
+                id: None,
+                at: ((at - image.min) / image.size()).to_pos2(),
+            },
+            title: String::new(),
+            words: Words::Comment(String::new()),
+            composing: false,
+            pin: Some(at),
+            opened: false,
+        });
+    }
+
+    fn edit_comment(&mut self, video: &Path, comment: &Comment) {
+        self.finish_text();
+        self.annotation_visible = true;
+        self.feedback = Some(FeedbackEdit {
+            video: video.into(),
+            frame: comment.frame,
+            about: About::Place {
+                id: Some(comment.id.clone()),
+                at: comment.at.into(),
+            },
+            title: String::new(),
+            words: Words::Comment(comment.text.clone()),
+            composing: false,
+            pin: None,
+            opened: false,
+        });
+    }
+
+    /// Write the memo of the shown frame.
+    fn open_note(&mut self) {
+        let frame = self.timeline.frame;
         let (start, end) = self.timeline.bounds();
         if self.movies.clips.is_empty() || !(start..=end).contains(&frame) {
             return;
         }
-        self.finish_text();
+        self.placing = false;
         self.timeline.seek(frame);
-        self.dock.reveal(Panel::Notes);
         let (video, project) = self.review();
-        let note = project
-            .notes(video)
-            .and_then(|notes| notes.get(&frame))
-            .cloned();
-        self.note_edit = Some(NoteEdit {
+        let note = project.notes(video).and_then(|notes| notes.get(&frame));
+        let (video, note) = (video.to_owned(), note.cloned().unwrap_or_default());
+        self.edit_note(&video, frame, note);
+    }
+
+    fn edit_note(&mut self, video: &Path, frame: u32, note: FrameNote) {
+        self.finish_text();
+        self.feedback = Some(FeedbackEdit {
+            video: video.into(),
             frame,
-            existing: note.is_some(),
-            note: note.unwrap_or_default(),
-            focus_body: true,
+            about: About::Frame,
+            title: note.title,
+            words: Words::Memo(rich::Editor::new(&note.text)),
+            composing: false,
+            pin: None,
+            opened: false,
         });
     }
 
+    /// The comments on the shown frames: opened with a click and moved by dragging. Also returns
+    /// whether the pointer is on one.
+    fn pins(&mut self, ui: &Ui, stage: Rect, tiles: &[(usize, Rect)]) -> (Vec<Pin>, bool) {
+        let mut pins = Vec::new();
+        let mut over = false;
+        if !self.annotation_visible {
+            return (pins, over);
+        }
+        let free = self.takes_drawing() && self.canvas.is_idle();
+        let (mut open, mut change, mut remove) = (None, None, None);
+        for &(source, image) in tiles {
+            let Some(frame) = frame_of(&self.movies, self.source, source) else {
+                continue;
+            };
+            let video = self.movies.clips[source].path.as_path();
+            let comments = self.drawings.comments(video);
+            let place = |at: [f32; 2]| image.min + vec2(at[0], at[1]) * image.size();
+            for (index, comment) in comments.iter().enumerate() {
+                if comment.frame != frame {
+                    continue;
+                }
+                let mut at = place(comment.at);
+                let editing = self.feedback.as_ref().is_some_and(
+                    |edit| matches!(&edit.about, About::Place { id: Some(id), .. } if *id == comment.id),
+                );
+                if editing && let Some(edit) = &mut self.feedback {
+                    edit.pin = Some(at);
+                }
+                let id = ui.id().with(("comment", &comment.id));
+                let mut lit = editing;
+                let mut trigger = None;
+                if free && stage.contains(at) {
+                    let area = Rect::from_center_size(at, vec2(26.0, 26.0));
+                    let response = ui
+                        .interact(area, id, egui::Sense::click_and_drag())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    response.widget_info(|| {
+                        let name = format!("{} {}", tr("피드백"), index + 1);
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+                    });
+                    lit |= response.hovered() || response.dragged();
+                    over |= response.contains_pointer() || response.dragged();
+                    let held = ui.data(|data| data.get_temp::<egui::Pos2>(id));
+                    if response.dragged_by(egui::PointerButton::Primary)
+                        && let Some(pointer) = response.interact_pointer_pos()
+                    {
+                        ui.data_mut(|data| data.insert_temp(id, pointer));
+                        at = pointer;
+                    } else if let Some(at) = held {
+                        ui.data_mut(|data| data.remove::<egui::Pos2>(id));
+                        let at = (at - image.min) / image.size();
+                        change = Some((
+                            video.to_owned(),
+                            Comment {
+                                at: [at.x, at.y],
+                                ..comment.clone()
+                            },
+                        ));
+                    }
+                    trigger = response
+                        .secondary_clicked()
+                        .then(|| response.interact_pointer_pos())
+                        .flatten();
+                    if response.clicked() {
+                        open = Some((video.to_owned(), comment.clone()));
+                    }
+                    if !response.dragged() {
+                        response.on_hover_ui(|ui| {
+                            ui.set_max_width(280.0);
+                            ui.label(&comment.text);
+                        });
+                    }
+                }
+                // It stays while the pins themselves take no clicks.
+                menu::show(ui, id.with("menu"), trigger, |ui| {
+                    if menu::item(ui, tr("댓글 편집")) {
+                        open = Some((video.to_owned(), comment.clone()));
+                        return true;
+                    }
+                    let delete = menu::item(ui, tr("댓글 삭제"));
+                    if delete {
+                        remove = Some((video.to_owned(), comment.id.clone()));
+                    }
+                    delete
+                });
+                pins.push(Pin {
+                    number: index + 1,
+                    at,
+                    lit,
+                    faint: false,
+                });
+            }
+            let new = self
+                .feedback
+                .as_mut()
+                .filter(|edit| edit.video == video && edit.frame == frame);
+            if let Some(edit) = new
+                && let About::Place { id: None, at } = edit.about
+            {
+                let at = place(at.into());
+                edit.pin = Some(at);
+                let before = comments.iter().filter(|comment| comment.frame <= frame);
+                pins.push(Pin {
+                    number: before.count() + 1,
+                    at,
+                    lit: true,
+                    faint: false,
+                });
+            }
+        }
+        if let Some((video, comment)) = change {
+            self.drawings.set_comment(&video, comment);
+        }
+        if let Some((video, id)) = remove {
+            self.drawings.remove_comment(&video, &id);
+        } else if let Some((video, comment)) = open {
+            self.edit_comment(&video, &comment);
+        }
+        (pins, over)
+    }
+
+    /// Everything written about the chosen video, in the order of its frames.
     fn inspector(&mut self, ui: &mut Ui, area: Rect) {
+        enum Act {
+            Seek(u32),
+            Edit(Item),
+            Remove(Item),
+        }
+        #[derive(Clone)]
+        enum Item {
+            Note(u32, FrameNote),
+            Comment(Comment),
+        }
         let painter = ui.painter().clone();
         fill(&painter, area, 0, PANEL);
         line(&painter, area.left_top(), area.left_bottom(), BORDER);
-        self.panel_header(&painter, area, tr("프레임 메모"));
+        self.panel_header(&painter, area, tr("피드백"));
         let frame = self.timeline.frame;
         let (start, end) = self.timeline.bounds();
         let (video, project) = self.review();
-        let notes = project.notes(video);
-        let current = notes.is_some_and(|notes| notes.contains_key(&frame));
         let bookmarked = project
             .bookmarks(video)
             .is_some_and(|bookmarks| bookmarks.contains(&frame));
         let toolbar = inset(
             area,
             (11.0, DOCK_HEADER_HEIGHT + 9.0),
-            (area.width() - 22.0, 25.0),
+            (area.width() - 22.0, 27.0),
         );
-        let mut edit = ui
+        let part = (toolbar.width() - 10.0) / 3.0;
+        let place = |index: f32| {
+            let left = toolbar.min + vec2((part + 5.0) * index, 0.0);
+            Rect::from_min_size(left, vec2(part, toolbar.height()))
+        };
+        let writing = if self.placing {
+            egui::Button::new(egui::RichText::new(tr("댓글")).color(accent())).fill(accent_fill())
+        } else {
+            egui::Button::new(egui::RichText::new(tr("댓글")).strong().color(VIEWER)).fill(accent())
+        };
+        let noted = project
+            .notes(video)
+            .is_some_and(|notes| notes.contains_key(&frame));
+        let add = ui
+            .put(place(0.0), writing.corner_radius(5))
+            .on_hover_text(with_hint(
+                ui.ctx(),
+                tr("영상의 원하는 곳에 댓글 달기"),
+                Command::Comment,
+            ))
+            .clicked();
+        let memo = ui
             .put(
-                Rect::from_min_size(toolbar.min, vec2(90.0, toolbar.height())),
-                egui::Button::new(if current {
-                    tr("메모 편집")
-                } else {
-                    tr("메모 추가")
-                })
-                .frame(false),
+                place(1.0),
+                egui::Button::new(tr("메모"))
+                    .corner_radius(5)
+                    .selected(noted),
             )
-            .clicked()
-            .then_some(frame);
+            .on_hover_text(with_hint(ui.ctx(), tr("현재 프레임 메모"), Command::Note))
+            .clicked();
         let bookmark = ui
             .put(
-                Rect::from_min_max(pos2(toolbar.left() + 94.0, toolbar.top()), toolbar.max),
-                egui::Button::new(if bookmarked {
-                    tr("북마크 해제")
-                } else {
-                    tr("북마크 추가")
-                })
-                .selected(bookmarked),
+                place(2.0),
+                egui::Button::new(tr("북마크"))
+                    .corner_radius(5)
+                    .selected(bookmarked),
             )
             .on_hover_text(with_hint(
                 ui.ctx(),
@@ -2033,7 +2427,20 @@ impl Prototype {
             pos2(area.left() + 10.0, toolbar.bottom() + 9.0),
             pos2(area.right() - 10.0, area.bottom() - 8.0),
         );
-        let mut seek = None;
+        let notes = project.notes(video).into_iter().flatten();
+        let notes = notes.map(|(&at, note)| (at, None, Item::Note(at, note.clone())));
+        let comments = project.comments(video).iter().enumerate();
+        let comments = comments.map(|(index, comment)| {
+            (
+                comment.frame,
+                Some(index + 1),
+                Item::Comment(comment.clone()),
+            )
+        });
+        let mut items: Vec<_> = notes.chain(comments).collect();
+        items.sort_by_key(|item| item.0);
+        let video = video.to_owned();
+        let mut act = None;
         ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(list)
@@ -2041,68 +2448,136 @@ impl Prototype {
             |ui| {
                 ui.set_clip_rect(list);
                 egui::ScrollArea::vertical()
-                    .id_salt(("frame notes", video))
+                    .id_salt(("frame notes", &video))
                     .max_height(list.height())
                     .show(ui, |ui| {
-                        let mut any = false;
-                        for (&at, note) in notes.into_iter().flatten() {
-                            any = true;
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        for (at, number, item) in &items {
+                            let inside = (start..=end).contains(at);
+                            let (title, text) = match item {
+                                Item::Note(_, note) => (note.title.trim(), &note.text),
+                                Item::Comment(comment) => ("", &comment.text),
+                            };
+                            let width = ui.available_width();
+                            let room = (width - 22.0).max(1.0);
+                            let ink = if inside { TEXT } else { MUTED };
+                            let mut job = match item {
+                                Item::Note(..) => Rich::parse(text).job(12.5, ink, room),
+                                Item::Comment(_) => egui::text::LayoutJob::simple(
+                                    text.clone(),
+                                    FontId::proportional(12.5),
+                                    ink,
+                                    room,
+                                ),
+                            };
+                            let (edit, delete) = match item {
+                                Item::Note(..) => (tr("메모 편집"), tr("메모 삭제")),
+                                Item::Comment(_) => (tr("댓글 편집"), tr("댓글 삭제")),
+                            };
+                            job.wrap.max_rows = 7;
+                            let body = ui.painter().layout_job(job);
+                            let title = (!title.is_empty()).then(|| {
+                                let mut job = egui::text::LayoutJob::simple_singleline(
+                                    title.into(),
+                                    heavy(13.0),
+                                    STRONG,
+                                );
+                                job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+                                ui.painter().layout_job(job)
+                            });
+                            let above = title.as_ref().map_or(0.0, |title| title.size().y + 3.0);
                             let (row, response) = ui.allocate_exact_size(
-                                vec2(ui.available_width(), 54.0),
+                                vec2(width, 38.0 + above + body.size().y),
                                 egui::Sense::click(),
                             );
+                            menu::attach(ui, &response, |ui| {
+                                if menu::item(ui, edit) {
+                                    act = Some(Act::Edit(item.clone()));
+                                    return true;
+                                }
+                                let delete = menu::item(ui, delete);
+                                if delete {
+                                    act = Some(Act::Remove(item.clone()));
+                                }
+                                delete
+                            });
                             if !ui.is_rect_visible(row) {
                                 continue;
                             }
-                            let inside = (start..=end).contains(&at);
-                            let active = frame == at;
-                            let paint = ui.painter().with_clip_rect(row);
-                            if active || response.hovered() {
-                                fill(&paint, row, 4, RAISED);
+                            let active = frame == *at;
+                            let hovered = response.contains_pointer();
+                            let paint = ui.painter().with_clip_rect(row.intersect(ui.clip_rect()));
+                            fill(&paint, row, 7, if hovered { SELECTED } else { RAISED });
+                            if active {
+                                outline(&paint, row, 7, accent().gamma_multiply(0.6));
                             }
-                            line(&paint, row.left_bottom(), row.right_bottom(), BORDER);
+                            let mut left = row.left() + 11.0;
+                            let line = row.top() + 17.0;
+                            if let Some(number) = number {
+                                let center = pos2(left + 9.0, line);
+                                paint_badge(&paint, center, 9.0, *number, active);
+                                left += 25.0;
+                            }
                             mono(
                                 &paint,
-                                row.left_top() + vec2(9.0, 13.0),
+                                pos2(left, line),
                                 Align2::LEFT_CENTER,
                                 format!("F {at}"),
-                                10.0,
-                                if active { SAND } else { MUTED },
+                                10.5,
+                                if active { accent() } else { MUTED },
                             );
-                            let has_title = !note.title.trim().is_empty();
-                            let title = if has_title {
-                                note.title.as_str()
-                            } else {
-                                note.text
-                                    .lines()
-                                    .find(|line| !line.trim().is_empty())
-                                    .unwrap_or_default()
-                            };
-                            let mut preview = egui::text::LayoutJob::simple_singleline(
-                                title.to_owned(),
-                                FontId::proportional(12.0),
-                                if inside { TEXT } else { MUTED },
-                            );
-                            preview.wrap.max_width = (row.width() - 18.0).max(1.0);
-                            preview.wrap.max_rows = 1;
-                            preview.wrap.break_anywhere = true;
-                            paint.galley(
-                                row.left_top() + vec2(9.0, 25.0),
-                                paint.layout_job(preview),
-                                TEXT,
-                            );
-                            if response.double_clicked() && inside {
-                                edit = Some(at);
-                            } else if response.clicked() {
-                                seek = Some(at);
+                            let mut y = row.top() + 30.0;
+                            if let Some(title) = title {
+                                paint.galley(pos2(row.left() + 11.0, y), title, STRONG);
+                                y += above;
                             }
-                            response.on_hover_text(&note.text);
+                            paint.galley(pos2(row.left() + 11.0, y), body, TEXT);
+                            if response.clicked() {
+                                act = Some(Act::Seek(*at));
+                            }
+                            if response.double_clicked() && inside {
+                                act = Some(Act::Edit(item.clone()));
+                            }
+                            if !hovered {
+                                continue;
+                            }
+                            for (index, (icon, name)) in [
+                                (include_str!("../assets/deck/trash-2.svg"), delete),
+                                (include_str!("../assets/deck/pencil.svg"), edit),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                let center = pos2(row.right() - 18.0 - 24.0 * index as f32, line);
+                                let area = Rect::from_center_size(center, vec2(22.0, 22.0));
+                                let id = response.id.with(index);
+                                let button = ui.interact(area, id, egui::Sense::click());
+                                if button.hovered() {
+                                    fill(&paint, area, 5, BORDER);
+                                }
+                                library::paint_svg(ui.ctx(), &paint, center, icon, 14.0, TEXT);
+                                if button.on_hover_text(name).clicked() {
+                                    act = Some(if index == 0 {
+                                        Act::Remove(item.clone())
+                                    } else {
+                                        Act::Edit(item.clone())
+                                    });
+                                }
+                            }
                         }
-                        if !any {
+                        if items.is_empty() {
+                            ui.add_space(6.0);
                             ui.label(
-                                egui::RichText::new(tr("프레임 메모 없음"))
-                                    .size(11.0)
-                                    .color(MUTED),
+                                egui::RichText::new(tr("아직 피드백이 없습니다"))
+                                    .size(12.5)
+                                    .color(TEXT),
+                            );
+                            ui.label(
+                                egui::RichText::new(tr(
+                                    "댓글은 영상의 원하는 곳에, 메모는 프레임에 남습니다.",
+                                ))
+                                .size(11.5)
+                                .color(MUTED),
                             );
                         }
                     });
@@ -2111,84 +2586,206 @@ impl Prototype {
         if bookmark {
             self.toggle_bookmark();
         }
-        if let Some(at) = seek {
+        if add {
+            self.place_comment();
+        }
+        if memo {
+            self.open_note();
+        }
+        let go = |state: &mut Self, at: u32| {
             if (start..=end).contains(&at) {
-                self.timeline.seek(at);
+                state.timeline.seek(at);
             } else {
                 let now = ui.input(|input| input.time);
-                self.show_hint(tr("재생 구간 밖의 메모입니다").into(), now);
+                state.show_hint(tr("재생 구간 밖의 피드백입니다").into(), now);
             }
-        }
-        if let Some(frame) = edit {
-            self.open_note(frame);
+        };
+        match act {
+            Some(Act::Seek(at)) => go(self, at),
+            Some(Act::Edit(Item::Note(at, note))) => {
+                go(self, at);
+                self.edit_note(&video, at, note);
+            }
+            Some(Act::Edit(Item::Comment(comment))) => {
+                go(self, comment.frame);
+                self.edit_comment(&video, &comment);
+            }
+            Some(Act::Remove(Item::Note(at, _))) => self.drawings.set_note(&video, at, None),
+            Some(Act::Remove(Item::Comment(comment))) => {
+                self.drawings.remove_comment(&video, &comment.id);
+            }
+            None => {}
         }
     }
 
-    fn note_dialog(&mut self, ctx: &Context) {
-        #[derive(Clone, Copy)]
-        enum Choice {
-            Save,
-            Delete,
-            Cancel,
-        }
-        let Some(edit) = self.note_edit.as_mut() else {
+    /// The card beside a pin in which feedback is written. A click outside keeps it.
+    fn feedback_card(&mut self, ctx: &Context, area: Rect) {
+        const WIDTH: f32 = 316.0;
+        let Some(edit) = self.feedback.as_mut() else {
             return;
         };
-        let modal = dialog::show(ctx, "frame note", 376.0, |ui| {
-            dialog::title(ui, say("프레임 {} 메모", &[&edit.frame]));
-            dialog::field(
-                ui,
-                egui::TextEdit::singleline(&mut edit.note.title).hint_text(faint(tr("제목"))),
-            );
-            ui.add_space(5.0);
-            let enter =
-                ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::Enter));
-            let body = dialog::field(
-                ui,
-                egui::TextEdit::multiline(&mut edit.note.text)
-                    .hint_text(faint(tr("메모")))
-                    .desired_rows(5),
-            );
-            if std::mem::take(&mut edit.focus_body) {
-                body.request_focus();
+        let memo = edit.about == About::Frame;
+        let old = match &edit.about {
+            About::Place { id, .. } => id.is_some(),
+            About::Frame => {
+                let notes = self.drawings.notes(&edit.video);
+                notes.is_some_and(|notes| notes.contains_key(&edit.frame))
             }
-            let ready = !edit.note.text.trim().is_empty();
-            dialog::buttons(ui, |ui| {
-                let save = ui
-                    .add_enabled_ui(ready, |ui| {
-                        dialog::button(ui, tr("저장"), 78.0, dialog::Kind::Primary)
+        };
+        let (name, delete) = if memo {
+            (tr("메모"), tr("메모 삭제"))
+        } else {
+            (tr("댓글"), tr("댓글 삭제"))
+        };
+        let at = edit
+            .pin
+            .map_or(area.center() - vec2(WIDTH / 2.0 + 12.0, 130.0), |pin| {
+                // On the other side where there is no room.
+                let right = pin + vec2(22.0, -18.0);
+                if right.x + WIDTH + 34.0 > area.right() {
+                    pos2(pin.x - WIDTH - 52.0, right.y)
+                } else {
+                    right
+                }
+            });
+        let id = egui::Id::new("feedback card");
+        let card = egui::Area::new(id)
+            .order(egui::Order::Foreground)
+            .constrain_to(area.shrink(8.0))
+            .fixed_pos(at)
+            .show(ctx, |ui| {
+                let frame = egui::Frame::new()
+                    .fill(RAISED)
+                    .stroke(Stroke::new(1.0_f32, BORDER))
+                    .corner_radius(10)
+                    .inner_margin(14)
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 6],
+                        blur: 18,
+                        spread: 0,
+                        color: Color32::from_black_alpha(130),
+                    });
+                frame
+                    .show(ui, |ui| {
+                        ui.set_width(WIDTH);
+                        ui.horizontal(|ui| {
+                            let name = egui::RichText::new(name).font(heavy(15.0));
+                            ui.label(name.color(STRONG));
+                            let frame = say("프레임 {}", &[&edit.frame]);
+                            ui.label(egui::RichText::new(frame).size(11.5).color(MUTED));
+                        });
+                        ui.add_space(7.0);
+                        if !edit.title.is_empty() {
+                            dialog::field(ui, egui::TextEdit::singleline(&mut edit.title));
+                            ui.add_space(6.0);
+                        }
+                        // Keys that belong to letters still being composed are not for the card.
+                        let composing = rich::composing(ui, edit.composing);
+                        edit.composing = composing;
+                        let pressed = |modifiers, key| {
+                            !composing && ui.input_mut(|input| input.consume_key(modifiers, key))
+                        };
+                        let none = egui::Modifiers::NONE;
+                        // Shift+Enter begins another line of a comment.
+                        let shift = ctx.input(|input| input.modifiers.shift);
+                        let enter = pressed(egui::Modifiers::COMMAND, Key::Enter)
+                            || (!memo && !shift && pressed(none, Key::Enter));
+                        let escape = pressed(none, Key::Escape);
+                        let text = id.with("text");
+                        match &mut edit.words {
+                            Words::Memo(editor) => {
+                                editor.show(ui, text, tr("메모 입력"), 240.0);
+                            }
+                            Words::Comment(words) => {
+                                let field = egui::TextEdit::multiline(words)
+                                    .id(text)
+                                    .desired_width(f32::INFINITY)
+                                    .desired_rows(2)
+                                    .hint_text(tr("댓글 입력"));
+                                let field = dialog::field(ui, field);
+                                if !edit.opened {
+                                    field.request_focus();
+                                }
+                            }
+                        }
+                        let ready = !edit.words.is_blank();
+                        let choice = dialog::buttons(ui, |ui| {
+                            let save = ui
+                                .add_enabled_ui(ready, |ui| {
+                                    dialog::button(ui, tr("저장"), 72.0, dialog::Kind::Primary)
+                                })
+                                .inner
+                                .on_hover_text(if memo { "Ctrl+Enter" } else { "Enter" });
+                            let plain = dialog::Kind::Plain;
+                            let cancel = dialog::button(ui, tr("취소"), 60.0, plain).clicked();
+                            let delete = old && dialog::button(ui, delete, 60.0, plain).clicked();
+                            if save.clicked() {
+                                Some(Choice::Save)
+                            } else if cancel {
+                                Some(Choice::Cancel)
+                            } else {
+                                delete.then_some(Choice::Delete)
+                            }
+                        });
+                        if enter && ready {
+                            Some(Choice::Save)
+                        } else if escape {
+                            Some(Choice::Cancel)
+                        } else {
+                            choice
+                        }
                     })
                     .inner
-                    .on_hover_text("Ctrl+Enter");
-                let delete = edit.existing
-                    && dialog::button(ui, tr("메모 삭제"), 93.0, dialog::Kind::Plain).clicked();
-                let cancel = dialog::button(ui, tr("취소"), 62.0, dialog::Kind::Plain).clicked();
-                if save.clicked() || (enter && ready) {
-                    Some(Choice::Save)
-                } else if cancel {
-                    Some(Choice::Cancel)
-                } else {
-                    delete.then_some(Choice::Delete)
-                }
-            })
-        });
-        let Some(choice) = modal
-            .inner
-            .or_else(|| modal.should_close().then_some(Choice::Cancel))
+            });
+        let outside = std::mem::replace(&mut edit.opened, true)
+            && ctx.input(|input| {
+                input.pointer.any_pressed()
+                    && input
+                        .pointer
+                        .interact_pos()
+                        .is_some_and(|at| !card.response.rect.contains(at))
+            });
+        let ready = !edit.words.is_blank();
+        let Some(choice) =
+            card.inner
+                .or(outside.then_some(if ready { Choice::Save } else { Choice::Cancel }))
         else {
             return;
         };
-        let Some(edit) = self.note_edit.take() else {
+        ctx.memory_mut(|memory| memory.surrender_focus(id.with("text")));
+        self.end_feedback(choice);
+        ctx.request_repaint();
+    }
+
+    fn end_feedback(&mut self, choice: Choice) {
+        let Some(edit) = self.feedback.take() else {
             return;
         };
-        let Some(clip) = self.movies.clips.get(self.source) else {
-            return;
+        let (video, project) = (edit.video.as_path(), &mut self.drawings);
+        let text = match edit.words {
+            Words::Comment(text) => text.trim().to_owned(),
+            Words::Memo(editor) => editor.rich.markdown(),
         };
-        let (video, project) = (&clip.path, &mut self.drawings);
-        match choice {
-            Choice::Save => project.set_note(video, edit.frame, Some(edit.note)),
-            Choice::Delete => project.set_note(video, edit.frame, None),
-            Choice::Cancel => {}
+        match (choice, edit.about) {
+            (Choice::Cancel, _) | (Choice::Delete, About::Place { id: None, .. }) => {}
+            (Choice::Save, About::Frame) => {
+                let title = edit.title;
+                project.set_note(video, edit.frame, Some(FrameNote { title, text }));
+            }
+            (Choice::Save, About::Place { id, at }) => {
+                let id = id.unwrap_or_else(|| project::new_id("c"));
+                let comment = Comment {
+                    id,
+                    frame: edit.frame,
+                    at: at.into(),
+                    text,
+                };
+                project.set_comment(video, comment);
+            }
+            (Choice::Delete, About::Frame) => project.set_note(video, edit.frame, None),
+            (Choice::Delete, About::Place { id: Some(id), .. }) => {
+                project.remove_comment(video, &id);
+            }
         }
     }
 
@@ -2393,7 +2990,7 @@ impl Prototype {
     fn takes_camera(&self) -> bool {
         !self.canvas.is_drawing()
             && !self.popup_open
-            && self.note_edit.is_none()
+            && self.feedback.is_none()
             && self.folder_edit.is_none()
             && !self.in_dialog()
             && self.pending_action.is_none()
@@ -2467,7 +3064,6 @@ impl Prototype {
         if image_of(self.marked).is_none() {
             self.marked = self.source;
         }
-        let enabled = enabled && self.takes_drawing();
         let press = ui.input(|input| {
             input.events.iter().find_map(|event| match event {
                 egui::Event::PointerButton {
@@ -2481,6 +3077,11 @@ impl Prototype {
         });
         let press = press
             .filter(|&at| stage.contains(at) && ui.ctx().layer_id_at(at) == Some(ui.layer_id()));
+        if self.place_here(ui, stage, tiles, press.filter(|_| enabled)) {
+            return;
+        }
+        let (pins, over_pin) = self.pins(ui, stage, tiles);
+        let enabled = enabled && !over_pin && self.takes_drawing();
         if let Some(at) = press
             && enabled
             && self.annotation_visible
@@ -2527,7 +3128,10 @@ impl Prototype {
         if let Some(image) = image_of(self.marked) {
             self.draw_on(ui, image, stage, enabled);
         }
-        self.viewer_context(ui, stage, tiles);
+        paint_pins(&ui.painter().with_clip_rect(stage), &pins);
+        if !over_pin {
+            self.viewer_context(ui, stage, tiles);
+        }
     }
 
     fn viewer_context(&mut self, ui: &mut Ui, stage: Rect, tiles: &[(usize, Rect)]) {
@@ -2542,6 +3146,13 @@ impl Prototype {
                 .then(|| {
                     tiles.iter().rev().find_map(|&(source, image)| {
                         let sheet = sheet(&self.movies, self.source, source, image, stage)?;
+                        let canvas = &self.canvas;
+                        let group = canvas.group_at(ui.painter(), &sheet, &self.drawings, at);
+                        if source == self.marked
+                            && let Some(id) = group
+                        {
+                            return Some((source, sheet.frame, id));
+                        }
                         let id = Canvas::annotation_at(ui.painter(), &sheet, &self.drawings, at)?;
                         Some((source, sheet.frame, id.to_owned()))
                     })
@@ -2594,7 +3205,7 @@ impl Prototype {
                 }
             }
             Some(ViewerTarget::Video(source)) if source < self.movies.clips.len() => {
-                self.video_menu(ui, source)
+                self.video_menu(ui, source, popup, tiles)
             }
             Some(ViewerTarget::Background) => {
                 if menu::item(ui, tr("화면 맞추기")) {
@@ -2610,8 +3221,28 @@ impl Prototype {
         });
     }
 
-    fn video_menu(&mut self, ui: &mut Ui, source: usize) -> bool {
+    fn video_menu(
+        &mut self,
+        ui: &mut Ui,
+        source: usize,
+        popup: egui::Id,
+        tiles: &[(usize, Rect)],
+    ) -> bool {
         menu::header(ui, self.source_name(source), "");
+        let keys = hint(ui.ctx(), Command::Comment);
+        if Row::new(tr("여기에 댓글 달기"))
+            .detail(&keys)
+            .show(ui)
+            .clicked()
+        {
+            // The menu opened where the click was.
+            let at = ui.data(|data| data.get_temp::<egui::Pos2>(popup));
+            let tile = tiles.iter().find(|tile| tile.0 == source);
+            if let (Some(at), Some((_, image))) = (at, tile) {
+                self.begin_comment(source, *image, at);
+            }
+            return true;
+        }
         if self.layout == Layout::Board && menu::item(ui, tr("캔버스에서 제거")) {
             self.remove_card(source);
             return true;
@@ -2643,13 +3274,15 @@ impl Prototype {
             self.timeline.repeat = !self.timeline.repeat;
             return true;
         }
-        let speed = self.movies.speed;
-        let current = PLAYBACK_SPEEDS
-            .iter()
-            .find(|(value, _)| *value == speed)
-            .map_or("1×", |(_, name)| *name);
-        let mut chosen = menu::list(ui, tr("재생 속도"), current, true, |ui| {
-            menu::pick(ui, &mut self.movies.speed, &PLAYBACK_SPEEDS)
+        let name = self.movies.speed_name();
+        let current = format!("{name}×");
+        let mut chosen = menu::list(ui, tr("재생 속도"), &current, true, |ui| {
+            let (text, done) = menu::number(ui, tr("직접 입력"), &name, "×");
+            if let Some(speed) = text.as_deref().and_then(Movies::read_speed) {
+                self.movies.speed = speed;
+            }
+            menu::divider(ui);
+            menu::pick(ui, &mut self.movies.speed, &PLAYBACK_SPEEDS) || done
         });
         let picture = self.movies.clips[source].size().is_some();
         if picture {
@@ -2663,19 +3296,10 @@ impl Prototype {
                 menu::pick(ui, &mut quality, &media::PreviewQuality::OPTIONS)
             });
             self.movies.set_quality(quality);
-            let channel = self.channels.entry(source).or_insert(Color32::WHITE);
-            let channels = [
-                (Color32::WHITE, "RGB"),
-                (Color32::RED, "R"),
-                (Color32::GREEN, "G"),
-                (Color32::BLUE, "B"),
-            ];
-            let current = channels
-                .iter()
-                .find(|(color, _)| color == channel)
-                .map_or("RGB", |item| item.1);
+            let channel = self.channels.entry(source).or_default();
+            let current = tr(channel.name());
             chosen |= menu::list(ui, tr("색상 채널"), current, true, |ui| {
-                menu::pick(ui, channel, &channels)
+                menu::pick(ui, channel, &Channel::OPTIONS)
             });
             menu::divider(ui);
             let before = self.opacity_for(source);
@@ -2720,12 +3344,24 @@ impl Prototype {
         self.scrub.is_none()
             && !self.popup_open
             && self.folder_edit.is_none()
-            && self.note_edit.is_none()
+            && self.feedback.is_none()
+            && !self.placing
             && !self.in_dialog()
             && self.pending_action.is_none()
     }
 
     fn board_view(&mut self, ui: &mut Ui, stage: Rect, scrubbing: bool) {
+        if !std::mem::replace(&mut self.board.seen, true) {
+            // Begin with every card and its name in view.
+            let inside = (0..self.movies.clips.len()).all(|index| {
+                let card = self.board.card(stage, index, self.aspect_of(index));
+                self.board.hidden.contains(&index)
+                    || stage.contains_rect(card.union(board_handle(card)))
+            });
+            if !inside {
+                self.fit_view();
+            }
+        }
         if !scrubbing && self.takes_camera() {
             self.board.camera.input(ui, stage);
         }
@@ -2769,8 +3405,8 @@ impl Prototype {
                 continue;
             }
             let mut rect = self.board.card(stage, index, aspects[index]);
-            if rect.intersects(stage) {
-                let handle = board_handle(rect, stage);
+            if rect.union(board_handle(rect)).intersects(stage) {
+                let handle = board_handle(rect).intersect(stage);
                 let control = ui
                     .interact(
                         handle,
@@ -2809,7 +3445,7 @@ impl Prototype {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 }
                 let lit = control.hovered() || control.dragged() || control.has_focus();
-                handles.push((index, board_handle(rect, stage), lit));
+                handles.push((index, board_handle(rect), lit));
                 tiles.push((index, rect));
             } else if index == source {
                 tiles.push((index, rect));
@@ -2836,7 +3472,7 @@ impl Prototype {
         self.annotate(ui, stage, &tiles, !on_handle);
         let mut remove = None;
         for (index, rect, lit) in handles {
-            if self.board.hidden.contains(&index) {
+            if self.board.hidden.contains(&index) || !rect.intersects(stage) {
                 continue;
             }
             let ink = if lit {
@@ -2881,7 +3517,7 @@ impl Prototype {
                     Rect::from_center_size(plate.right_center() - vec2(11., 0.), vec2(19., 19.));
                 let x = ui
                     .interact(
-                        close,
+                        close.intersect(stage),
                         ui.id().with(("remove card", index)),
                         egui::Sense::click(),
                     )
@@ -2961,15 +3597,15 @@ impl Prototype {
         if !self.movies.clips[source].source.info().has_video() {
             return say(tr("오디오"));
         }
-        let whole = Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0));
+        let channel = self.channels.get(&source).copied().unwrap_or_default();
         if let Some(texture) = self.movies.picture(source) {
-            painter.image(texture.id(), tile, whole, self.video_tint(source));
+            channel.paint(painter, texture.id(), tile, self.video_tint(source));
             if single {
                 outline(painter, tile, 0, Color32::from_white_alpha(27));
             }
             self.grids.paint(painter, tile);
         } else if let Some(texture) = self.movies.thumbnail(source).filter(|_| !single) {
-            painter.image(texture.id(), tile, whole, self.video_tint(source));
+            channel.paint(painter, texture.id(), tile, self.video_tint(source));
         } else if self.movies.video_error.is_some() {
             say(tr("프레임을 표시할 수 없습니다"));
         } else {
@@ -3019,6 +3655,10 @@ impl Prototype {
                 self.timeline.seek(frame);
             }
         }
+        if outcome.write_text {
+            let text = canvas::TOOLS.iter().position(|tool| *tool == Tool::Text);
+            self.tool = text.unwrap_or(0);
+        }
         let shape = matches!(
             canvas::TOOLS[self.tool],
             Tool::Arrow | Tool::Line | Tool::Rect | Tool::Circle
@@ -3042,11 +3682,7 @@ impl Prototype {
     }
 
     fn video_tint(&self, source: usize) -> Color32 {
-        self.channels
-            .get(&source)
-            .copied()
-            .unwrap_or(Color32::WHITE)
-            .gamma_multiply(f32::from(self.opacity_for(source)) / 100.0)
+        Color32::WHITE.gamma_multiply(f32::from(self.opacity_for(source)) / 100.0)
     }
 
     fn show_hint(&mut self, text: String, now: f64) {
@@ -3097,7 +3733,14 @@ impl Prototype {
 
     fn handle_keyboard_and_playback(&mut self, ctx: &Context) {
         self.popup_open = ctx.memory(|memory| memory.any_popup_open());
-        if self.note_edit.is_some() || self.pending_action.is_some() {
+        if let Some(edit) = &self.feedback
+            && ctx.input(|input| input.viewport().close_requested())
+        {
+            // What was written so far is kept.
+            let blank = edit.words.is_blank();
+            self.end_feedback(if blank { Choice::Cancel } else { Choice::Save });
+        }
+        if self.feedback.is_some() || self.pending_action.is_some() {
             if ctx.input(|input| input.viewport().close_requested()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
@@ -3142,7 +3785,8 @@ impl Prototype {
         self.movies.collect_thumbnail(ctx);
         let first_import = self.movies.clips.len();
         let pending = self.movies.pending;
-        if self.movies.collect_imports() {
+        let opened = self.movies.collect_imports();
+        if opened {
             self.canvas.reset();
             self.source = 0;
             self.marked = 0;
@@ -3167,6 +3811,10 @@ impl Prototype {
                 self.drawings.move_video(&clip.path, &folder);
             }
         }
+        if opened {
+            self.restore_range();
+        }
+        self.keep_range();
         if self.movies.pending == 0 {
             self.import_folders.clear();
         }
@@ -3233,7 +3881,7 @@ impl Prototype {
         {
             return;
         }
-        if ctx.input(|input| input.key_pressed(Key::Escape)) {
+        if ctx.input(|input| input.key_pressed(Key::Escape)) && !std::mem::take(&mut self.placing) {
             self.set_full(false, ctx);
         }
         for command in self.settings.shortcuts.take(ctx, false) {
@@ -3300,11 +3948,32 @@ impl Prototype {
             Command::Bookmark => self.toggle_bookmark(),
             Command::PreviousBookmark => self.jump_bookmark(false, now),
             Command::NextBookmark => self.jump_bookmark(true, now),
-            Command::Note => self.open_note(self.timeline.frame),
+            Command::Note => self.open_note(),
+            Command::Comment => self.place_comment(),
             Command::Fit => self.fit_view(),
             Command::Viewer => self.toggle_viewer_mode(),
             Command::Full => self.set_full(self.full.is_none(), ctx),
             Command::Pin => self.toggle_pin(ctx),
+            Command::Red | Command::Green | Command::Blue | Command::Luma => {
+                let wanted = match command {
+                    Command::Red => Channel::Red,
+                    Command::Green => Channel::Green,
+                    Command::Blue => Channel::Blue,
+                    _ => Channel::Luma,
+                };
+                if self.movies.clips.is_empty() {
+                    return;
+                }
+                // The same keys go back to all of them.
+                let channel = self.channels.entry(self.source).or_default();
+                *channel = if *channel == wanted {
+                    Channel::All
+                } else {
+                    wanted
+                };
+                let name = tr(channel.name());
+                self.show_hint(format!("{}: {name}", tr("색상 채널")), now);
+            }
             Command::Brighter | Command::Fainter => {
                 let step = if command == Command::Brighter {
                     OPACITY_STEP
@@ -3425,7 +4094,10 @@ impl Prototype {
         self.scrub = None;
         self.board = Board::default();
         self.folder_edit = None;
-        self.note_edit = None;
+        self.feedback = None;
+        self.placing = false;
+        self.retiming = None;
+        self.ranged = None;
         self.movies.set_analysis(crate::analysis::Mode::Original);
         self.import_folders.clear();
     }
@@ -3669,6 +4341,7 @@ impl Prototype {
             .iter()
             .map(media::Clip::describe)
             .collect();
+        self.keep_playhead();
         if let Err(error) = self.drawings.save_media(path, &videos, pack) {
             self.movies.error = Some(say("저장 실패: {}", &[&error]));
             return false;
@@ -3731,7 +4404,9 @@ impl eframe::App for Prototype {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.run(ctx);
         #[cfg(windows)]
-        if self.applied_opacity != self.settings.opacity {
+        if self.applied_opacity != self.settings.opacity
+            || (self.settings.opacity < 100 && self.dock.has_windows())
+        {
             if crate::window::opacity(_frame, self.settings.opacity) {
                 self.applied_opacity = self.settings.opacity;
             } else {
@@ -3836,7 +4511,7 @@ impl Prototype {
                     ctx.request_repaint_of(egui::ViewportId::ROOT);
                     return;
                 }
-                if self.note_edit.is_none() && self.pending_action.is_none() && !self.in_dialog() {
+                if self.feedback.is_none() && self.pending_action.is_none() && !self.in_dialog() {
                     self.file_shortcuts(ctx);
                     self.import_dropped_files(ctx);
                     self.shortcuts(ctx);
@@ -3888,6 +4563,43 @@ impl Prototype {
     }
 }
 
+/// A round mark with the number of a comment.
+fn paint_badge(painter: &Painter, center: egui::Pos2, radius: f32, number: usize, lit: bool) {
+    let (plate, ink) = if lit {
+        (accent(), VIEWER)
+    } else {
+        (accent_fill(), accent())
+    };
+    painter.circle_filled(center, radius, plate);
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        number,
+        heavy(radius * if number > 99 { 0.85 } else { 1.15 }),
+        ink,
+    );
+}
+
+/// Comments on the picture: numbered, with a light rim that shows on any video.
+fn paint_pins(painter: &Painter, pins: &[Pin]) {
+    for pin in pins {
+        let radius = if pin.lit { 13.0 } else { 11.0 };
+        let strength = if pin.faint { 0.6 } else { 1.0 };
+        painter.circle_filled(pin.at + vec2(0.0, 1.5), radius + 2.0, {
+            Color32::from_black_alpha((70.0 * strength) as u8)
+        });
+        painter.circle_filled(pin.at, radius + 1.5, STRONG.gamma_multiply(strength));
+        painter.circle_filled(pin.at, radius, accent().gamma_multiply(strength));
+        painter.text(
+            pin.at,
+            Align2::CENTER_CENTER,
+            pin.number,
+            heavy(if pin.number > 99 { 9.5 } else { 12.5 }),
+            VIEWER,
+        );
+    }
+}
+
 /// The frame of a video that is on the screen while the playhead follows the chosen one.
 fn frame_of(movies: &Movies, chosen: usize, video: usize) -> Option<u32> {
     let shown = movies.shown()?;
@@ -3917,12 +4629,11 @@ fn sheet<'a>(
     })
 }
 
-/// A short line above a card moves it. It stays within reach while the card is in view.
-fn board_handle(card: Rect, stage: Rect) -> Rect {
-    let size = vec2(card.width().clamp(36.0, 190.0).min(stage.width()), 22.0);
-    let room = stage.shrink2(size / 2.0);
+/// The name above a card moves it. It belongs to the card and leaves the view with it.
+fn board_handle(card: Rect) -> Rect {
+    let size = vec2(card.width().clamp(36.0, 190.0), 22.0);
     let at = pos2(card.center().x, card.top() - 13.0);
-    Rect::from_center_size(room.clamp(at), size)
+    Rect::from_center_size(at, size)
 }
 
 /// The mark from the title bar, also used for the program file.
@@ -4960,14 +5671,30 @@ mod tests {
         assert_eq!(app.state.dock.place(Panel::Notes), Place::Hidden);
         app.go(12);
         app.press(Key::K);
-        app.state.open_note(12);
+        app.press_with(Key::N, egui::Modifiers::SHIFT);
+        assert!(app.state.placing);
+        app.click(app.at(0.25, 0.5));
+        assert!(!app.state.placing && app.drawn().is_empty());
         app.frame(Vec::new());
         app.frame(Vec::new());
-        app.frame(vec![egui::Event::Text("도약 프레임 확인".into())]);
+        app.frame(vec![egui::Event::Text("도약 *확인*".into())]);
+        app.press(Key::Enter);
+        assert!(app.state.feedback.is_none());
+        app.press(Key::N);
+        app.frame(Vec::new());
+        app.frame(vec![egui::Event::Paste("**도약** 프레임 확인".into())]);
         app.press_with(Key::Enter, egui::Modifiers::COMMAND);
-        assert!(app.state.note_edit.is_none());
+        assert!(app.state.feedback.is_none());
         let (video, project) = app.state.review();
-        assert_eq!(project.notes(video).unwrap()[&12].text, "도약 프레임 확인");
+        let [comment] = project.comments(video) else {
+            panic!("one comment");
+        };
+        // A comment is plain, a memo is Markdown.
+        assert_eq!(comment.text, "도약 *확인*");
+        let memo = &project.notes(video).unwrap()[&12];
+        assert_eq!(memo.text, "**도약** 프레임 확인");
+        assert!((comment.at[0] - 0.25).abs() < 0.01 && (comment.at[1] - 0.5).abs() < 0.01);
+        assert_eq!(comment.frame, 12);
         let file = folder.join("메모.frvm");
         assert!(app.state.save_to(&file, 0.0));
         let mut reopened = App::new();
@@ -4976,7 +5703,15 @@ mod tests {
         reopened.state.jump_bookmark(true, 0.0);
         assert_eq!(reopened.state.timeline.frame, 12);
         let (video, project) = reopened.state.review();
-        assert_eq!(project.notes(video).unwrap()[&12].text, "도약 프레임 확인");
+        let [comment] = project.comments(video) else {
+            panic!("one comment");
+        };
+        // A comment is plain, a memo is Markdown.
+        assert_eq!(comment.text, "도약 *확인*");
+        let memo = &project.notes(video).unwrap()[&12];
+        assert_eq!(memo.text, "**도약** 프레임 확인");
+        assert!((comment.at[0] - 0.25).abs() < 0.01 && (comment.at[1] - 0.5).abs() < 0.01);
+        assert_eq!(comment.frame, 12);
     }
 
     #[test]
@@ -5431,7 +6166,9 @@ mod tests {
             })
         };
         assert!(rest(&mut app, speed, 3), "opens under the pointer");
-        assert!(rest(&mut app, play, 1), "waits for a slanted way to it");
+        // Slanted over the next row towards the list, as one does.
+        let slanted = speed + vec2(30.0, menu::ROW);
+        assert!(rest(&mut app, slanted, 1), "waits for a slanted way to it");
         let fast = app.menu_row("2×");
         assert!(rest(&mut app, fast, 30), "stays while it is used");
         assert!(!rest(&mut app, play, 30), "closes over another row");
@@ -5611,6 +6348,323 @@ mod tests {
         app.frame(vec![egui::Event::Text(" again".into())]);
         app.press(Key::Enter);
         assert_eq!(app.drawn()[1].to_json()["text"], "Review again");
+    }
+
+    #[test]
+    fn handles_of_the_selection_take_its_keys_along() {
+        let mut app = App::with_timeline();
+        app.insert_test_marks();
+        let y = app.size.y - 104.0;
+        let mut x_of = |frame| {
+            let xs: Vec<_> = (240..1300)
+                .step_by(4)
+                .map(|x| x as f32)
+                .filter(|&x| {
+                    app.click(pos2(x, y));
+                    app.state.timeline.frame == frame
+                })
+                .collect();
+            assert!(!xs.is_empty(), "frame {frame} is on the ruler");
+            xs.iter().sum::<f32>() / xs.len() as f32
+        };
+        let (middle, moved, last, longer) = (x_of(40), x_of(46), x_of(56), x_of(60));
+        let video = app.state.movies.clips[0].path.clone();
+        app.state.timeline.selection = Some((30, 50));
+        app.frame(Vec::new());
+        app.drag(pos2(middle, y), pos2(moved, y));
+        assert_eq!(app.state.timeline.selection, Some((36, 56)));
+        assert_eq!(app.state.drawings.marks(&video), [38, 54, 80]);
+        app.drag(pos2(last, y), pos2(longer, y));
+        assert_eq!(app.state.timeline.selection, Some((36, 60)));
+        assert_eq!(app.state.drawings.marks(&video), [38, 58, 80]);
+        app.press_with(Key::Z, egui::Modifiers::COMMAND);
+        assert_eq!(app.state.drawings.marks(&video), [38, 54, 80]);
+        app.press_with(Key::Z, egui::Modifiers::COMMAND);
+        assert_eq!(app.state.drawings.marks(&video), [32, 48, 80]);
+
+        // Flicked far out and then together, no key gets lost.
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        app.state.timeline.selection = Some((36, 56));
+        app.state.drawings.set(
+            &video,
+            38,
+            Some(app.state.drawings.key(&video, 32).unwrap()),
+        );
+        let from = pos2(last, y);
+        app.frame(vec![egui::Event::PointerMoved(from)]);
+        app.frame(vec![button(from, true)]);
+        app.frame(vec![egui::Event::PointerMoved(pos2(app.size.x, y))]);
+        app.frame(vec![egui::Event::PointerMoved(pos2(0.0, y))]);
+        app.frame(vec![button(pos2(0.0, y), false)]);
+        assert_eq!(app.state.timeline.selection, Some((36, 37)));
+        assert_eq!(app.state.drawings.marks(&video), [32, 36, 37, 80]);
+    }
+
+    #[test]
+    fn a_right_click_is_meant_for_all_selected_drawings() {
+        let mut app = App::new();
+        app.open(clip_folder().join("clip.mp4"));
+        app.draw(Tool::Rect, (0.1, 0.2), (0.3, 0.5));
+        app.draw(Tool::Rect, (0.5, 0.2), (0.7, 0.5));
+        app.draw(Tool::Rect, (0.8, 0.8), (0.9, 0.9));
+        app.tool(Tool::Select);
+        app.drag(app.at(0.05, 0.1), app.at(0.75, 0.6));
+        let on_line = app.at(0.1, 0.35);
+        app.pointer_click(on_line, egui::PointerButton::Secondary);
+        app.menu_row("주석 2개 선택됨");
+        let fill = app.menu_row("도형 채우기");
+        app.click(fill);
+        let filled =
+            |app: &App| -> Vec<_> { app.drawn().iter().map(|a| a.look().back.on).collect() };
+        let before = filled(&app);
+        assert_eq!(before[0], before[1]);
+        assert_ne!(before[0], before[2], "the third one is not selected");
+        app.press(Key::Escape);
+        app.pointer_click(on_line, egui::PointerButton::Secondary);
+        let delete = app.menu_row("주석 삭제");
+        app.click(delete);
+        assert_eq!(app.drawn().len(), 1);
+        app.press_with(Key::Z, egui::Modifiers::COMMAND);
+        assert_eq!(app.drawn().len(), 3);
+    }
+
+    #[test]
+    fn a_double_click_on_text_opens_it() {
+        let mut app = App::new();
+        app.open(clip_folder().join("clip.mp4"));
+        let text = app.at(0.4, 0.4);
+        app.tool(Tool::Text);
+        app.click(text);
+        app.frame(vec![egui::Event::Text("Review".into())]);
+        app.press(Key::Enter);
+        // At once, with whatever tool is active then.
+        for _ in 0..2 {
+            app.click(text + vec2(7.0, 8.0));
+        }
+        app.frame(Vec::new());
+        app.press(Key::End);
+        app.frame(vec![egui::Event::Text("!".into())]);
+        app.press(Key::Enter);
+        assert_eq!(app.drawn().len(), 1);
+        assert_eq!(app.drawn()[0].to_json()["text"], "Review!");
+
+        app.tool(Tool::Select);
+        for _ in 0..60 {
+            app.frame(Vec::new());
+        }
+        app.click(text + vec2(7.0, 8.0));
+        assert_eq!(canvas::TOOLS[app.state.tool], Tool::Select);
+        app.click(text + vec2(7.0, 8.0));
+        assert_eq!(canvas::TOOLS[app.state.tool], Tool::Text);
+        app.frame(Vec::new());
+        app.press(Key::End);
+        app.frame(vec![egui::Event::Text(" again".into())]);
+        app.press(Key::Enter);
+        assert_eq!(app.drawn().len(), 1);
+        assert_eq!(app.drawn()[0].to_json()["text"], "Review! again");
+    }
+
+    #[test]
+    fn comment_pins_open_move_and_delete() {
+        let mut app = App::new();
+        app.open(clip_folder().join("clip.mp4"));
+        let video = app.state.movies.clips[0].path.clone();
+        app.pointer_click(app.at(0.3, 0.4), egui::PointerButton::Secondary);
+        let here = app.menu_row("여기에 댓글 달기");
+        app.click(here);
+        app.frame(Vec::new());
+        app.frame(vec![egui::Event::Text("one".into())]);
+        // A click outside keeps what was written.
+        app.click(app.at(0.05, 0.95));
+        assert!(app.state.feedback.is_none());
+        assert_eq!(app.state.drawings.comments(&video)[0].text, "one");
+        let at = |app: &App| app.state.drawings.comments(&video)[0].at;
+        assert!((at(&app)[0] - 0.3).abs() < 0.01 && (at(&app)[1] - 0.4).abs() < 0.01);
+        app.tool(Tool::Pencil);
+        app.drag(app.at(0.3, 0.4), app.at(0.6, 0.5));
+        assert!((at(&app)[0] - 0.6).abs() < 0.01 && (at(&app)[1] - 0.5).abs() < 0.01);
+        assert!(app.drawn().is_empty(), "nothing is drawn under a pin");
+        app.click(app.at(0.6, 0.5));
+        assert!(app.state.feedback.is_some());
+        app.frame(vec![egui::Event::Text(" more".into())]);
+        app.press(Key::Escape);
+        assert!(app.state.feedback.is_none());
+        assert_eq!(app.state.drawings.comments(&video)[0].text, "one");
+        app.pointer_click(app.at(0.6, 0.5), egui::PointerButton::Secondary);
+        let delete = app.menu_row("댓글 삭제");
+        app.click(delete);
+        assert!(app.state.drawings.comments(&video).is_empty());
+    }
+
+    #[test]
+    fn enter_keeps_the_last_composed_syllable() {
+        use egui::{Event, ImeEvent};
+        let mut app = App::new();
+        app.open(clip_folder().join("clip.mp4"));
+        let video = app.state.movies.clips[0].path.clone();
+        for memo in [false, true] {
+            if memo {
+                app.press(Key::N);
+            } else {
+                app.press_with(Key::N, egui::Modifiers::SHIFT);
+                app.click(app.at(0.3, 0.4));
+            }
+            app.frame(Vec::new());
+            app.frame(vec![Event::Ime(ImeEvent::Enabled)]);
+            app.frame(vec![Event::Ime(ImeEvent::Preedit("하".into()))]);
+            let keys = if memo {
+                egui::Modifiers::COMMAND
+            } else {
+                egui::Modifiers::NONE
+            };
+            app.modifiers = keys;
+            app.frame(vec![
+                Event::Ime(ImeEvent::Preedit(String::new())),
+                Event::Ime(ImeEvent::Commit("하".into())),
+                key_event(Key::Enter, true, keys),
+            ]);
+            app.modifiers = egui::Modifiers::NONE;
+            assert!(app.state.feedback.is_none(), "{memo}");
+        }
+        assert_eq!(app.state.drawings.comments(&video)[0].text, "하");
+        let frame = app.state.timeline.frame;
+        assert_eq!(app.state.drawings.notes(&video).unwrap()[&frame].text, "하");
+    }
+
+    #[test]
+    fn the_title_bar_makes_the_program_transparent() {
+        let mut app = App::new();
+        app.click(pos2(app.size.x - 183.0, 21.5));
+        let half = app.menu_row("50%");
+        app.click(half);
+        assert_eq!(app.state.settings.opacity, 50);
+    }
+
+    #[test]
+    fn a_range_comes_back_with_its_project_and_with_its_video() {
+        let folder = clip_folder();
+        let mut app = App::new();
+        app.open(folder.join("clip.mp4"));
+        let file = folder.join("range.frvm");
+        assert!(app.state.save_to(&file, 0.0));
+        app.frame(Vec::new());
+        assert!(!app.state.drawings.dirty);
+        app.state.timeline.set_range(12, 20);
+        app.go(15);
+        assert!(app.state.drawings.dirty, "a new range is worth saving");
+        assert!(app.state.save_to(&file, 0.0));
+        app.go(17);
+        app.frame(Vec::new());
+        assert!(!app.state.drawings.dirty, "looking around changes nothing");
+
+        let mut again = App::new();
+        again.open(file.clone());
+        assert_eq!(again.state.timeline.bounds(), (12, 20));
+        assert_eq!(again.state.timeline.frame, 15);
+        assert!(!again.state.drawings.dirty);
+        again.state.timeline.reset_range();
+        again.frame(Vec::new());
+        assert!(again.state.save_to(&file, 0.0));
+        let mut whole = App::new();
+        whole.open(file);
+        assert_eq!(whole.state.timeline.bounds().0, 0);
+
+        let mut two = two_videos(Layout::Single);
+        let first = two.state.source;
+        two.state.timeline.set_range(3, 9);
+        two.frame(Vec::new());
+        two.state.select_source(1 - first);
+        assert_eq!(two.state.timeline.bounds().0, 0);
+        two.state.select_source(first);
+        assert_eq!(two.state.timeline.bounds(), (3, 9));
+    }
+
+    #[test]
+    fn a_speed_can_be_typed() {
+        let mut app = App::new();
+        app.open(clip_folder().join("clip.mp4"));
+        app.pointer_click(app.at(0.4, 0.3), egui::PointerButton::Secondary);
+        let speed = app.menu_row("재생 속도");
+        app.click(speed);
+        let field = app.menu_row("직접 입력");
+        app.click(field + vec2(90.0, 0.0));
+        app.frame(Vec::new());
+        for letter in ["1", ".", "3", "5"] {
+            app.frame(vec![egui::Event::Text(letter.into())]);
+        }
+        app.press(Key::Enter);
+        assert_eq!(app.state.movies.speed, 135);
+        assert!(!app.ctx.memory(|memory| memory.any_popup_open()));
+    }
+
+    #[test]
+    fn channel_keys_turn_one_channel_on_and_off() {
+        let mut app = App::new();
+        app.open(clip_folder().join("clip.mp4"));
+        let channel = |app: &App| app.state.channels.get(&0).copied().unwrap_or_default();
+        app.press_with(Key::R, egui::Modifiers::ALT);
+        assert_eq!(channel(&app), Channel::Red);
+        app.press_with(Key::G, egui::Modifiers::ALT);
+        assert_eq!(channel(&app), Channel::Green);
+        app.press_with(Key::G, egui::Modifiers::ALT);
+        assert_eq!(channel(&app), Channel::All);
+    }
+
+    #[test]
+    fn the_name_of_a_card_leaves_the_view_with_it() {
+        let mut app = two_videos(Layout::Board);
+        let name = app.state.source_name(app.state.source).to_owned();
+        let stage = app.state.board_stage;
+        let shown = |app: &mut App| {
+            let output = app.frame_at(Vec::new(), None);
+            output.shapes.iter().any(|item| {
+                matches!(&item.shape, egui::Shape::Text(text)
+                    if text.galley.job.text == name && stage.contains(text.pos))
+            })
+        };
+        assert!(shown(&mut app));
+        let card = app.state.board.card(
+            stage,
+            app.state.source,
+            app.state.aspect_of(app.state.source),
+        );
+        app.state.board.camera.offset.y -= card.top() - stage.top() + 10.0;
+        assert!(!shown(&mut app));
+    }
+
+    #[test]
+    fn a_list_beside_the_menu_shows_all_its_rows_everywhere() {
+        let mut app = App::new();
+        app.open(clip_folder().join("clip.mp4"));
+        for (x, y) in [(0.3, 0.1), (0.3, 0.95), (0.95, 0.95), (0.3, 0.1)] {
+            app.pointer_click(app.at(x, y), egui::PointerButton::Secondary);
+            app.frame(Vec::new());
+            for (name, last) in [("재생 속도", "2×"), ("색상 채널", "휘도 Y")] {
+                let row = app.menu_row(name);
+                // Down the menu, as a hand does, not in one jump.
+                app.frame(vec![egui::Event::PointerMoved(row - vec2(0.0, 6.0))]);
+                app.frame(vec![egui::Event::PointerMoved(row)]);
+                // It is there within a few frames.
+                for _ in 0..4 {
+                    app.frame(Vec::new());
+                }
+                let output = app.frame_at(Vec::new(), None);
+                let shown = output.shapes.iter().any(|item| {
+                    matches!(&item.shape, egui::Shape::Text(text)
+                        if text.galley.job.text == last
+                            && item.clip_rect.contains(text.pos + text.galley.size() / 2.0)
+                            && app.ctx.screen_rect().contains(text.pos))
+                });
+                assert!(shown, "{last} at {x}, {y}");
+            }
+            app.press(Key::Escape);
+            app.frame(Vec::new());
+        }
     }
 
     #[test]

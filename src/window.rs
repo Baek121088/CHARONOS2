@@ -88,7 +88,11 @@ unsafe extern "system" fn frameless(
             let style = unsafe { win::GetWindowLongPtrW(window, win::GWL_STYLE) } as u32;
             if style & win::WS_CAPTION == 0 {
                 // Full screen: the picture covers everything, also the place of the taskbar,
-                // which would stay free for a window that was maximized before.
+                // which would stay free for a window that was maximized before. All but one line:
+                // drivers show a window that fills the screen on their own, past the desktop,
+                // and the picture then flashes black while a video plays.
+                // SAFETY: with a wparam, Windows passes these parameters to be changed.
+                unsafe { (*(lparam as *mut win::NCCALCSIZE_PARAMS)).rgrc[0].bottom -= 1 };
                 0
             } else {
                 next(lparam)
@@ -98,28 +102,67 @@ unsafe extern "system" fn frameless(
     }
 }
 
+/// Let what is behind the windows of the program show through.
 #[cfg(windows)]
 pub fn opacity(frame: &eframe::Frame, percent: u8) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::UI::WindowsAndMessaging as win;
+    use windows_sys::Win32::{System::Threading::GetCurrentThreadId, UI::WindowsAndMessaging::*};
     let Ok(RawWindowHandle::Win32(handle)) = frame.window_handle().map(|h| h.as_raw()) else {
         return false;
     };
-    let hwnd = handle.hwnd.get() as _;
-    // SAFETY: the frame owns this live top-level window on the calling thread.
+    let main = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+    if !set_opacity(main, percent) {
+        return false;
+    }
+    /// The detached panels belong to the main window.
+    unsafe extern "system" fn panel(
+        window: windows_sys::Win32::Foundation::HWND,
+        about: isize,
+    ) -> i32 {
+        // SAFETY: `about` is the pair below, which outlives the enumeration.
+        let (main, percent) =
+            unsafe { *(about as *const (windows_sys::Win32::Foundation::HWND, u8)) };
+        // SAFETY: only asks about a window of this thread.
+        if window != main && unsafe { GetWindow(window, GW_OWNER) } == main {
+            set_opacity(window, percent);
+        }
+        1
+    }
+    let about = (main, percent);
+    // SAFETY: the callback is only called during this call.
     unsafe {
-        let style = win::GetWindowLongPtrW(hwnd, win::GWL_EXSTYLE);
-        let layered = win::WS_EX_LAYERED as isize;
+        EnumThreadWindows(GetCurrentThreadId(), Some(panel), &raw const about as isize);
+    }
+    true
+}
+
+#[cfg(windows)]
+fn set_opacity(window: windows_sys::Win32::Foundation::HWND, percent: u8) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging as win;
+    let layered = win::WS_EX_LAYERED as isize;
+    let alpha = ((u16::from(percent.clamp(30, 100)) * 255 + 50) / 100) as u8;
+    // SAFETY: a live top-level window of the calling thread, whose attributes are changed.
+    unsafe {
+        let style = win::GetWindowLongPtrW(window, win::GWL_EXSTYLE);
+        let on = style & layered != 0;
         if percent >= 100 {
-            if style & layered != 0 {
-                win::SetWindowLongPtrW(hwnd, win::GWL_EXSTYLE, style & !layered);
+            if on {
+                win::SetWindowLongPtrW(window, win::GWL_EXSTYLE, style & !layered);
             }
             return true;
         }
-        win::SetWindowLongPtrW(hwnd, win::GWL_EXSTYLE, style | layered);
-        let alpha = ((percent.max(30) as u16 * 255 + 50) / 100) as u8;
-        if win::SetLayeredWindowAttributes(hwnd, 0, alpha, win::LWA_ALPHA) == 0 {
-            win::SetWindowLongPtrW(hwnd, win::GWL_EXSTYLE, style);
+        let (mut now, mut flags) = (0, 0);
+        if on
+            && win::GetLayeredWindowAttributes(window, std::ptr::null_mut(), &mut now, &mut flags)
+                != 0
+            && flags & win::LWA_ALPHA != 0
+            && now == alpha
+        {
+            return true;
+        }
+        win::SetWindowLongPtrW(window, win::GWL_EXSTYLE, style | layered);
+        if win::SetLayeredWindowAttributes(window, 0, alpha, win::LWA_ALPHA) == 0 {
+            win::SetWindowLongPtrW(window, win::GWL_EXSTYLE, style);
             return false;
         }
     }

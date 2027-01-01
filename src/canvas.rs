@@ -1,6 +1,6 @@
 //! Drawing on the shown video frame.
 
-use crate::lang::tr;
+use crate::lang::{say, tr};
 use crate::{
     annotation::{Annotation, Back, Look, Part, PenStyle, Selection, Shape, TextStyle, rotate},
     controls,
@@ -53,6 +53,8 @@ const REACH: f32 = 6.0;
 const TOLERANCE: f32 = 6.0;
 /// A selection smaller than this is a click.
 const CLICK: f32 = 4.0;
+/// Seconds between the presses of a double click.
+const DOUBLE_CLICK: f64 = 0.4;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum EraserStyle {
@@ -274,7 +276,9 @@ pub enum AnnotationMenu {
 enum AnnotationAction {
     EditText,
     CopyText(String),
-    Style(Look),
+    Width(f32),
+    Fill(bool),
+    Opacity(f32),
     Duplicate,
     Front,
     Back,
@@ -287,6 +291,8 @@ pub struct Canvas {
     writing: Option<Writing>,
     selected: Vec<String>,
     contact_pressure: Option<f32>,
+    /// When and where the pointer last went down.
+    pressed: Option<(f64, Pos2)>,
     /// Changed in the small editor, and one step to undo once the pointer is let go.
     styling: Option<Styling>,
 }
@@ -302,6 +308,8 @@ pub struct Outcome {
     /// The pointer went down on the picture, which has to stay.
     pub touched: bool,
     pub select_tool: bool,
+    /// A text was opened with a double click.
+    pub write_text: bool,
     pub message: Option<&'static str>,
 }
 
@@ -552,9 +560,50 @@ impl Canvas {
             .map(Annotation::id)
     }
 
+    /// The text drawing at a place, if it can be changed.
+    fn text_at(
+        painter: &Painter,
+        sheet: &Sheet,
+        project: &Project,
+        pos: Pos2,
+    ) -> Option<Annotation> {
+        let id = Self::annotation_at(painter, sheet, project, pos)?;
+        let mut shown = project.shown(sheet.video, sheet.frame).iter();
+        shown
+            .find(|a| a.id() == id)
+            .filter(|a| matches!(a.shape, Shape::Text { .. }) && !project.is_locked(a))
+            .cloned()
+    }
+
+    /// One of several selected drawings at a place, or anywhere inside the frame around it.
+    pub fn group_at(
+        &self,
+        painter: &Painter,
+        sheet: &Sheet,
+        project: &Project,
+        pos: Pos2,
+    ) -> Option<String> {
+        let hit = Self::annotation_at(painter, sheet, project, pos);
+        let shown = project.shown(sheet.video, sheet.frame).iter();
+        let group: Vec<_> = shown.filter(|a| is_in(&self.selected, a)).collect();
+        if group.len() < 2 {
+            return None;
+        }
+        let measure = sheet.measure(painter);
+        let at = sheet.to_media(pos);
+        let inside = group.iter().rev().find(|a| match hit {
+            Some(hit) => a.id() == hit,
+            None => a.frame(sheet.media, &measure).contains(at),
+        });
+        inside.map(|a| a.id().into())
+    }
+
+    /// A right click on one of several selected drawings is meant for all of them.
     pub fn select_for_menu(&mut self, id: String, project: &mut Project) {
         self.finish_text(project);
-        self.selected = vec![id];
+        if !self.selected.contains(&id) {
+            self.selected = vec![id];
+        }
     }
 
     pub fn annotation_menu(
@@ -569,8 +618,22 @@ impl Canvas {
             return AnnotationMenu::Close;
         };
         let drawing = &shown[index];
-        let locked = project.is_locked(drawing);
-        let writable = !locked;
+        let together = is_in(&self.selected, drawing);
+        let meant = |a: &Annotation| {
+            if together {
+                is_in(&self.selected, a)
+            } else {
+                a.id() == id
+            }
+        };
+        let count = shown.iter().filter(|a| meant(a)).count();
+        let several = count > 1;
+        // Locked ones stay as they are.
+        let chosen: Vec<_> = (0..shown.len())
+            .filter(|&at| meant(&shown[at]) && !project.is_locked(&shown[at]))
+            .collect();
+        let any = |kind: fn(&Shape) -> bool| chosen.iter().any(|&at| kind(&shown[at].shape));
+        let writable = !chosen.is_empty();
         let mut action = None;
         let title = match drawing.shape {
             Shape::Text { .. } => tr("텍스트 주석"),
@@ -581,9 +644,15 @@ impl Canvas {
             Shape::Line(..) => tr("직선 주석"),
             _ => tr("주석"),
         };
-        menu::header(ui, title, "");
-        let mut look = drawing.look();
-        if let Shape::Text { text, .. } = &drawing.shape {
+        if several {
+            menu::header(ui, &say("주석 {}개 선택됨", &[&count]), "");
+        } else {
+            menu::header(ui, title, "");
+        }
+        let look = drawing.look();
+        if let Shape::Text { text, .. } = &drawing.shape
+            && !several
+        {
             if Row::new(tr("텍스트 편집"))
                 .enabled(writable)
                 .show(ui)
@@ -594,58 +663,54 @@ impl Canvas {
             if menu::item(ui, tr("텍스트 복사")) {
                 action = Some(AnnotationAction::CopyText(text.clone()));
             }
-        } else if !matches!(drawing.shape, Shape::Image(..) | Shape::Unknown) {
+        }
+        let lined = any(has_line) || (!several && has_line(&drawing.shape));
+        if lined {
             let unit = sheet.grow().max(0.001);
             let width = format!("{:.0} px", look.width / unit);
-            let chosen = menu::list(ui, tr("선 두께"), &width, writable, |ui| {
+            menu::list(ui, tr("선 두께"), &width, writable, |ui| {
                 [1.0, 2.0, 4.0, 8.0, 16.0].into_iter().any(|px| {
                     let width = px * unit;
                     let on = (look.width - width).abs() < 0.01;
                     let row = Row::new(&format!("{px:.0} px")).ticked(on).show(ui);
                     if row.clicked() {
-                        look.width = width;
+                        action = Some(AnnotationAction::Width(width));
                     }
                     row.clicked()
                 })
             });
-            if chosen {
-                action = Some(AnnotationAction::Style(look));
-            }
-            if matches!(drawing.shape, Shape::Rect(..) | Shape::Circle(..))
+            if (any(has_area) || (!several && has_area(&drawing.shape)))
                 && Row::new(tr("도형 채우기"))
                     .ticked(look.back.on)
                     .enabled(writable)
                     .show(ui)
                     .clicked()
             {
-                look.back.on = !look.back.on;
-                action = Some(AnnotationAction::Style(look));
+                action = Some(AnnotationAction::Fill(!look.back.on));
             }
         }
         let opacity = format!("{:.0}%", look.opacity * 100.0);
-        if menu::list(ui, tr("불투명도"), &opacity, writable, |ui| {
+        menu::list(ui, tr("불투명도"), &opacity, writable, |ui| {
             [100_u8, 75, 50, 25].into_iter().any(|percent| {
                 let value = f32::from(percent) / 100.0;
                 let on = look.opacity == value;
                 let row = Row::new(&format!("{percent}%")).ticked(on).show(ui);
                 if row.clicked() {
-                    look.opacity = value;
+                    action = Some(AnnotationAction::Opacity(value));
                 }
                 row.clicked()
             })
-        }) {
-            action = Some(AnnotationAction::Style(look));
-        }
+        });
         menu::divider(ui);
         let delete = hint(ui.ctx(), Command::Delete);
         for (enabled, name, item) in [
             (
-                writable && index + 1 < shown.len(),
+                writable && chosen[0] + chosen.len() < shown.len(),
                 tr("맨 앞으로 보내기"),
                 AnnotationAction::Front,
             ),
             (
-                writable && index > 0,
+                writable && chosen[chosen.len() - 1] >= chosen.len(),
                 tr("맨 뒤로 보내기"),
                 AnnotationAction::Back,
             ),
@@ -676,30 +741,49 @@ impl Canvas {
             }
             _ => {}
         }
-        if locked {
+        if !writable {
             return AnnotationMenu::Close;
         }
         let before = project.key(sheet.video, sheet.frame);
         let mut drawings = shown.to_vec();
+        let mut restyle = |kind: fn(&Shape) -> bool, change: &dyn Fn(&mut Look)| {
+            for &at in &chosen {
+                if kind(&drawings[at].shape) {
+                    let mut look = drawings[at].look();
+                    change(&mut look);
+                    drawings[at].set_look(look);
+                }
+            }
+        };
         match action {
-            AnnotationAction::Style(look) => drawings[index].set_look(look),
+            AnnotationAction::Width(width) => restyle(has_line, &|look| look.width = width),
+            AnnotationAction::Fill(on) => restyle(has_area, &|look| look.back.on = on),
+            AnnotationAction::Opacity(part) => restyle(|_| true, &|look| look.opacity = part),
             AnnotationAction::Duplicate => {
-                let mut copy = drawings[index].duplicate(new_id("n"));
-                copy.translate(vec2(12.0, 12.0) / sheet.image.size());
-                self.selected = vec![copy.id().into()];
-                drawings.insert(index + 1, copy);
+                let copies = chosen.iter().map(|&at| {
+                    let mut copy = drawings[at].duplicate(new_id("n"));
+                    copy.translate(vec2(12.0, 12.0) / sheet.image.size());
+                    copy
+                });
+                let copies: Vec<_> = copies.collect();
+                self.selected = copies.iter().map(|copy| copy.id().into()).collect();
+                let after = chosen[chosen.len() - 1] + 1;
+                drawings.splice(after..after, copies);
             }
-            AnnotationAction::Front => {
-                let drawing = drawings.remove(index);
-                drawings.push(drawing);
-            }
-            AnnotationAction::Back => {
-                let drawing = drawings.remove(index);
-                drawings.insert(0, drawing);
-            }
-            AnnotationAction::Delete => {
-                drawings.remove(index);
-                self.selected.clear();
+            AnnotationAction::Front | AnnotationAction::Back | AnnotationAction::Delete => {
+                let (taken, rest): (Vec<_>, Vec<_>) = drawings
+                    .into_iter()
+                    .enumerate()
+                    .partition(|(at, _)| chosen.contains(at));
+                let order = match action {
+                    AnnotationAction::Front => [rest, taken],
+                    AnnotationAction::Back => [taken, rest],
+                    _ => {
+                        self.selected.clear();
+                        [rest, Vec::new()]
+                    }
+                };
+                drawings = order.into_iter().flatten().map(|(_, a)| a).collect();
             }
             AnnotationAction::EditText | AnnotationAction::CopyText(_) => unreachable!(),
         }
@@ -896,6 +980,21 @@ impl Canvas {
                     && ui.ctx().layer_id_at(pos) == Some(ui.layer_id()) =>
                 {
                     outcome.touched = true;
+                    let now = ui.input(|input| input.time);
+                    let again = self.pressed.is_some_and(|(before, at)| {
+                        now - before < DOUBLE_CLICK && at.distance(pos) < CLICK * 2.0
+                    });
+                    self.pressed = (!again).then_some((now, pos));
+                    if again
+                        && !constrain
+                        && pen.tool == Tool::Select
+                        && let Some(text) = Self::text_at(&painter, sheet, project, pos)
+                    {
+                        self.finish_text(project);
+                        self.writing = Writing::existing(sheet, &text);
+                        outcome.write_text = true;
+                        continue;
+                    }
                     outcome.message = self.press(&painter, sheet, project, pen, pos, constrain);
                 }
                 Event::PointerMoved(pos) => self.drag(&painter, sheet, project, pos),
@@ -1978,6 +2077,17 @@ impl Active {
             Tool::Select | Tool::Eraser | Tool::Text => return None,
         })
     }
+}
+
+fn has_line(shape: &Shape) -> bool {
+    !matches!(
+        shape,
+        Shape::Text { .. } | Shape::Image(..) | Shape::Unknown
+    )
+}
+
+fn has_area(shape: &Shape) -> bool {
+    matches!(shape, Shape::Rect(..) | Shape::Circle(..))
 }
 
 /// A drawing on a frame without its own key starts a new one: what was held ends there.

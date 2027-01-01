@@ -15,6 +15,15 @@ pub struct Marks<'a> {
     pub bookmarks: &'a [u32],
 }
 
+/// Keys of one range that are being taken to another.
+#[derive(Clone, Copy)]
+pub struct Retime {
+    pub from: (u32, u32),
+    pub to: (u32, u32),
+    /// The handle was let go.
+    pub done: bool,
+}
+
 pub struct Timeline {
     pub frame: u32,
     pub playing: bool,
@@ -31,6 +40,10 @@ pub struct Timeline {
     pub compact: bool,
     pub classic: bool,
     handle: Option<(usize, u32, u32, u32)>,
+    /// How far the ends of the selection have to stay apart: each key needs a frame.
+    least: u32,
+    /// What the handles of the selection do to the keys in it.
+    pub retime: Option<Retime>,
 }
 
 impl Default for Timeline {
@@ -50,6 +63,8 @@ impl Default for Timeline {
             compact: false,
             classic: false,
             handle: None,
+            least: 0,
+            retime: None,
         }
     }
 }
@@ -65,8 +80,17 @@ impl Timeline {
         self.adjusting = false;
         self.range_drag = None;
         self.handle = None;
+        self.retime = None;
         self.selection = None;
         self.select_from = None;
+    }
+
+    /// Go back to a range and a frame that were left before.
+    pub fn restore(&mut self, range: Option<(u32, u32)>, frame: u32) {
+        let (start, end) = range.unwrap_or((0, self.last_frame));
+        self.end = end.min(self.last_frame);
+        self.start = start.min(self.end);
+        self.frame = frame.clamp(self.start, self.end);
     }
 
     pub fn toggle_play(&mut self) {
@@ -300,7 +324,11 @@ impl Timeline {
             && let Some(at) = ui.input(|i| i.pointer.press_origin())
             && let Some(which) = handles((a, b)).iter().position(|r| r.contains(at))
         {
-            self.handle = Some((which, a.max(start), b.min(start + span), frame_here(at.x)));
+            let (a, b) = (a.max(start), b.min(start + span));
+            self.handle = Some((which, a, b, frame_here(at.x)));
+            let keys = marks.annotations.iter();
+            let keys = keys.filter(|&&frame| (a..=b).contains(&frame)).count() as u32;
+            self.least = keys.saturating_sub(1);
             self.playing = false;
         }
         if pointer.drag_started() && shift {
@@ -315,15 +343,21 @@ impl Timeline {
                 let shift = |v: u32| {
                     (i64::from(v) + delta).clamp(start as i64, (start + span) as i64) as u32
                 };
+                let least = self.least;
                 self.selection = Some(match which {
-                    0 => (shift(a).min(b), b),
-                    2 => (a, shift(b).max(a)),
+                    0 => (shift(a).min(b - least), b),
+                    2 => (a, shift(b).max(a + least)),
                     _ => {
                         let left = shift(a).min(start + span - (b - a));
                         (left, left + (b - a))
                     }
                 });
             }
+            self.retime = self.selection.map(|to| Retime {
+                from: (a, b),
+                to,
+                done: !pointer.dragged(),
+            });
             if !pointer.dragged() {
                 self.handle = None;
             }
